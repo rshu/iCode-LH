@@ -2,148 +2,73 @@
 
 简体中文 | [English](README.md)
 
-iCode-LH 在对话中新增了 `/lh`，在终端中提供 `icode lh` 命令。Worker 负责实现任务，Reviewer 独立检查结果。长程任务使用单独安装的控制器来安排重试、保存进度，方便你恢复任务。其他 iCode 功能可以独立使用。
+iCode-LH 让你在终端里启动、跟踪和恢复长程编程任务。你写明需求和验证方法，Worker 负责修改代码，Reviewer 独立检查结果。控制器根据反馈安排后续修复并保存进度。你可以在对话中输入 `/lh` 打开任务面板，也可以在脚本里调用 `icode lh`。
 
-## 快速上手长程任务
+iCode-LH 是基于 [openJiuwen-ai/iCode](https://github.com/openJiuwen-ai/iCode) 开发的独立项目。感谢 iCode 的维护者和所有贡献者提供终端界面、智能体运行环境、工具和 Agent Client Protocol 支持。
 
-在 macOS 或 Linux 上，先按[控制器配置指南](docs/zh-Hans/guides/running/long-horizon.md)准备一份获授权的私有控制器副本。在本仓库根目录检查安装情况并查看运行选项。
+## 从源码运行
+
+先安装 Git 和 [uv](https://docs.astral.sh/uv/)。仓库指定的 Python 版本为 3.14.10，uv 会按需安装。
 
 ```shell
+git clone https://github.com/rshu/iCode-LH.git
+cd iCode-LH
 uv sync --locked
-uv run icode lh doctor
-uv run icode lh run --help
+uv run icode
 ```
 
-请在隔离环境中准备一份可丢弃的项目副本。**两个角色都能跳过审批执行 Shell 命令和写入文件。** 运行 `uv run icode` 后按 **F4** 配置本地模型，再[在对话中输入 `/lh`](docs/zh-Hans/guides/running/long-horizon.md#在对话中启动并监控试跑)，填写任务或指定任务文件。再次输入 `/lh` 可以查看进度或恢复试跑。如需编写脚本，可[从命令行开始试跑](docs/zh-Hans/guides/running/long-horizon.md#开始试跑)。
+首次启动后，按 **F4** [在本地保存模型配置](docs/zh-Hans/guides/configuration/models.md)，按 **F8** 打开用户指南。普通对话可以直接使用。
 
-> **开发中。** 接口、文件格式和默认设置在不同版本之间仍会变化。
+### 准备长程任务
 
-> **请使用现代终端。** iCode 在现代终端模拟器中效果最佳，例如 Windows 上的 [Windows Terminal](https://github.com/microsoft/terminal)，或 macOS 和 Linux 上的 [Ghostty](https://ghostty.org)。
+长程任务支持 macOS 和 Linux，需要单独安装获授权的私有控制器。请按[控制器配置指南](docs/zh-Hans/guides/running/long-horizon.md#准备控制器和模型)准备运行环境。回到 iCode-LH 根目录，将 `my-model` 换成已保存的模型 ID 或唯一名称，检查配置。
 
-## 什么是 iCode？
-
-让截图来说明一切。
-
-
-### 首页
-
-智能体、模型、审批模式和会话一目了然；在输入栏中只需一个按键，即可调出智能体（`#`）、模型（`$`）、命令（`/`）、文件（`@`）和 Shell（`!`）。
-
-![iCode 启动界面，已选中 Code 智能体，对话侧边栏为空](screenshots/homepage.png)
-
-### 对话
-
-回答在终端中以富 Markdown 形式渲染，图表也不例外。
-
-![一条对话回答，渲染了一张实体图和一个格式化的项目符号列表](screenshots/chat.png)
-
-### 工作流
-
-逐个节点观察工作流的运行，并查看每个智能体节点的模型、工具调用和 token 消耗。
-
-![工作流模式正在运行演示工作流，显示运行中途的节点图](screenshots/workflow.png)
-
-### 智能体
-
-智能体是配置，而不是代码：指令、工具、子智能体、Skills、MCP 服务器和记忆，都在同一处编辑（**F2**）。
-
-![“智能体配置”界面正在编辑内置的 Code 智能体](screenshots/agents.png)
-
-### 模型
-
-来自不同提供商的模型配置并列管理，并可在对话中途切换（**F4**）。
-
-![“模型配置”界面正在编辑一个使用 Responses API 的 DeepSeek 配置](screenshots/models.png)
-
-### 差异
-
-智能体修改过的每个文件，既可按轮次查看，也可一次性全部查看，支持统一视图和分栏视图。
-
-![差异查看器，显示变更树和一个 Python 文件的统一差异](screenshots/diff.png)
-
-### 回滚
-
-选择一个轮次，检查将被还原的文件修改，然后丢弃该轮次之后的对话。
-
-![回滚对话框，列出所选轮次之后将被还原的文件修改](screenshots/rollback.png)
-
-### 轨迹
-
-时间和 token 都花在了哪里（**F12**）：模型、工具与等待各占多少，逐轮次的明细，以及 token 和缓存用量。
-
-![轨迹概览，显示时间、token 和并行度的分解](screenshots/trajectory-overview.png)
-
-一个轮次中的每次模型调用、钩子和工具调用，都按时间线排布。
-
-![轨迹时间线，显示一个轮次的模型调用周期、钩子和工具调用](screenshots/trajectory-timeline.png)
-
-### Shell
-
-Shell（`!`）是一个真正的终端，因此全屏程序可以原地运行，每次按键都会转发给它们：图中是运行在 iCode 里的 iCode 里的 iCode 中的 `htop`。
-
-![三层嵌套的 iCode Shell，最内层正在运行 htop](screenshots/shell.png)
-
-## 运行 iCode
-
-请从本仓库源码运行 `icode lh`。下方的 PyPI 和离线安装命令安装的是上游 iCode。三种方式都使用 `icode` 命令。
-
-### 从源码运行
-
-[uv](https://github.com/astral-sh/uv) 是唯一的前置条件，它会自动准备 Python 3.14。在代码检出目录中执行：
-
-```bash
-uv sync --locked           # 把 iCode-LH 及其开发工具装进 .venv
-./scripts/fetch_rg.sh      # 下载随附的 ripgrep；Windows：.\scripts\fetch_rg.ps1
-uv run icode               # 启动 iCode；包名沿用我们的代号 `chrys`
+```shell
+uv run icode lh doctor -m my-model
 ```
 
-### 从 PyPI 安装上游 iCode
+> **请在虚拟机等隔离环境中使用可信项目的可丢弃副本。** Worker 和 Reviewer 都能跳过审批执行 Shell 命令、写入文件，交付时可能直接修改项目。外部控制器无法执行 iCode 的沙箱限制，启用该沙箱时无法启动长程任务。每次新试跑都应在项目之外使用新的输出目录或空目录。
 
-通过 [uv](https://docs.astral.sh/uv/getting-started/installation/) 从 PyPI 安装时，iCode 支持 Python 3.14 和 3.15。要指定 3.15，可运行 `uv tool install --python 3.15 iCode-TUI`。离线安装包内置 Python 3.14。
+## 在对话里修复一个 Python 问题
 
-```bash
-uv tool install iCode-TUI   # 以后用 `uv tool upgrade iCode-TUI` 升级
-icode
+假设你的 Python 项目位于 `/work/sample`。`slugify` 把连续的空格转换成了多个连字符，你希望它只保留一个。
+
+1. 运行 `uv run icode`，在对话空闲时输入 `/lh`。将“项目目录”设为 `/work/sample`，核对模型和输出目录。
+2. 在“任务描述”中输入下面的需求。也可以把需求写入 UTF-8 文件，改填“任务文件”。两项只填一项。
+
+   > 修复 `slug.py` 中的 `slugify`。保留 ASCII 字母和数字，将字母转为小写，把连续的其他字符合并为一个连字符，并去掉首尾的连字符。例如，`slugify("Hello   World!")` 应返回 `hello-world`。如果结果为空，返回 `untitled`。请保留原有测试，不要修改测试文件。
+
+3. 在“验证命令”中输入 `python3 -B -m unittest -q`。在“试跑设置”中将总预算设为 `1200` 秒。选择 **启动**，核对参数并确认允许无人值守执行。
+4. 面板会显示已用时间、两个角色的调用次数和最近活动。选择 **隐藏** 返回对话，试跑会继续。再次输入 `/lh` 即可查看进度。试跑期间请避免同时修改该项目。
+5. 结束后查看验证、接受和交付状态，再到项目目录运行 `git status` 和 `git diff`，检查改动和新增文件。
+
+### 停止与恢复
+
+选择 **停止** 或退出 iCode 会关闭控制器，上次保存之后的进度可能丢失。只有输出目录中存在有效的 `selection.json` 时才能恢复。
+
+输入 `/lh`，从“打开最近的试跑…”中选择记录，核对原有设置和交付情况，选择 **恢复** 并再次确认。面板会自动读取工作 ID 和修订号，已用预算继续累计。
+
+## 从命令行运行
+
+将上面的需求保存为 `/work/task.md`。在 iCode-LH 根目录启动一次新试跑。
+
+```shell
+uv run icode lh run --task /work/task.md -C /work/sample \
+  --output /work/results/slug-01 --task-id slugify --trial-id slug-01 \
+  -m my-model --budget-seconds 1200 \
+  --verify 'python3 -B -m unittest -q' --allow-unattended
+
+uv run icode lh status --output /work/results/slug-01
 ```
 
-Windows（x64）和 Linux（x86-64 或 ARM64，glibc 2.27 或更高版本）无需其他准备。Apple 芯片的 Mac 需要先运行 `xcode-select --install`。
+`run` 返回退出码 `0` 只表示已有候选结果。查看 `status` 输出中的 `verification`、`internal_accepted` 和 `delivered`，分别确认验证、接受和交付情况。
 
-### 上游 iCode 离线安装包
+要在对话中接着处理这次试跑，请打开 `/lh`，将“输出目录”设为 `/work/results/slug-01`，选择 **读取结果**（Load output），再补齐原始任务文件、项目、模型和设置。更多选项见[长程任务指南](docs/zh-Hans/guides/running/long-horizon.md)。
 
-Intel 芯片的 Mac、Arm 版 Windows 或较旧的 Linux，请使用离线安装包，它已包含 Python 和全部依赖。安装脚本会下载适合你平台的安装包，校验后完成安装；再运行一次即可升级：
+## 数据与隐私
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/openJiuwen-ai/iCode/main/scripts/install.sh | sh
-```
+模型请求可能将任务内容、源码和工具输出发送给你配置的模型服务商。直接输入的任务保存在 `~/.chrys/lh-tasks/`，最近 12 次试跑的设置和验证命令保存在 `~/.chrys/lh-trials.json`。控制器还会在项目的 `.pact` 目录中保存状态。请限制本地记录和输出目录的访问权限，避免在任务或命令中写入敏感信息。
 
-```powershell
-irm https://raw.githubusercontent.com/openJiuwen-ai/iCode/main/scripts/install.ps1 | iex   # Windows
-```
+## 项目来源与许可
 
-访问 GitHub 较慢时，把地址换成 GitCode 上的 `https://raw.gitcode.com/openJiuwen/iCode/raw/main/scripts/install.sh`（或 `install.ps1`），并让脚本直接从 GitCode 下载（`sh -s -- --source gitcode`；Windows 上先运行 `$env:ICODE_SOURCE = "gitcode"`），具体用法见[开始使用](docs/zh-Hans/start/getting-started.md#离线安装包)。
-
-无法联网的设备，请在其他电脑上从 [Releases](https://github.com/openJiuwen-ai/iCode/releases) 下载对应平台的安装包，解压后安装并运行：
-
-```bash
-chmod +x ./icode            # Windows 跳过这一步
-./icode install             # Windows：.\icode.exe install
-icode                       # 在新开的终端中运行
-```
-
-各平台对应的安装包和系统要求见[开始使用](docs/zh-Hans/start/getting-started.md#离线安装包)。
-
-## 用户指南
-
-在 iCode 中按 **F8** 即可打开内置的用户指南，其中完整介绍了 iCode 的使用方法。相同的内容也位于 [`docs/`](docs/) 目录，提供 [English](docs/en/start/what-is-icode.md) 和 [简体中文](docs/zh-Hans/start/what-is-icode.md) 两个版本。
-
-## 隐私
-
-iCode 不收集你的数据。它没有遥测、分析或崩溃报告功能，也不会向我们或任何其他第三方发送任何关于你或你工作的内容，包括使用数据。iCode 自身发送的数据只会发往你自己配置的目标：你添加的模型提供商、智能体使用的 MCP 服务器，以及你设置的钩子或 OpenTelemetry 导出。唯一的例外是检查更新：iCode 每天启动时最多一次向 PyPI 或 GitHub 查询最新版本号，以便提示你更新。这个请求不包含你的任何个人信息或数据，你可以在设置中关闭“检查更新”。网络工具默认关闭；如果你为某个智能体开启了网络工具，它的搜索请求会发往你配置的搜索服务，未配置时发往 Exa 的公开搜索服务（`mcp.exa.ai`），读取的网页则直接向对应网站请求。你或智能体运行的 Shell 命令、Skill 脚本和工作流本身就是程序，拥有你的网络访问权限，它们发送什么由它们自己决定。你的数据只属于你，我们尊重你的隐私。
-
-## 监管合规
-
-iCode 仅是一款用于编排智能体和工作流的工具。它不包含也不提供任何 AI 模型；它使用的每个模型都由你自行接入。当你为特定业务或工程用途将 AI 模型集成到 iCode 中时，你需自行承担该用途在欧盟《人工智能法案》（Regulation (EU) 2024/1689）及任何其他适用法律或监管框架下的全部合规义务。
-
-## 许可证
-
-iCode 基于 [Apache License 2.0](LICENSE) 开源。iCode 还包含并随附了第三方软件，它们各自遵循其自身的许可证；[NOTICE](NOTICE) 列出了这些软件及其版权声明和许可条款。
+iCode-LH 基于 [openJiuwen-ai/iCode 的提交 `9ad99384`](https://github.com/openJiuwen-ai/iCode/commit/9ad993845920ccfad14d1409acf50f2cf89defc8)，沿用 [Apache License 2.0](LICENSE)。第三方组件的版权和许可声明见 [NOTICE](NOTICE)。

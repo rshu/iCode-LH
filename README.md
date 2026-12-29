@@ -1,193 +1,109 @@
 # iCode-LH
 
-English | [简体中文](README.zh.md)
+English · [简体中文](README.zh.md) · [Long-horizon guide](docs/en/guides/running/long-horizon.md)
 
-iCode-LH adds `/lh` in chat and `icode lh` in the terminal. A Worker implements
-a task and a Reviewer checks the result. An optional external controller
-coordinates retries and saves progress so you can resume a trial.
+iCode-LH is a terminal coding assistant for tasks that take several rounds of
+implementation and review. Give it a Git checkout, a task, and a command that
+checks the result. A **Worker** makes the change. A **Reviewer** checks it
+independently. You can follow both roles in `/lh`, stop a run, and resume from
+a saved revision after restarting the app.
 
-## Long-horizon quick start
+This independent project builds on [iCode](https://github.com/openJiuwen-ai/iCode)
+by the openJiuwen community. iCode-LH adds the long-horizon controller integration,
+the interactive task monitor, and the `icode lh` commands.
 
-On macOS or Linux, follow the [controller setup guide](docs/en/guides/running/long-horizon.md)
-to prepare an authorized copy of the private controller. From this checkout,
-check the installation and explore the run options.
+## Run from source
 
-```shell
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and Git.
+The checkout pins Python 3.14.10. Run these commands to start the terminal UI.
+
+```sh
+git clone https://github.com/rshu/iCode-LH.git
+cd iCode-LH
 uv sync --locked
-uv run icode lh doctor
-uv run icode lh run --help
+uv run icode
 ```
 
-Use an isolated, disposable project copy. **Both roles can run shell commands
-and write files without approval.** Start `uv run icode`, configure a local
-model with **F4**, then type [`/lh` in chat](docs/en/guides/running/long-horizon.md#start-and-monitor-a-trial-in-chat)
-to enter a task or choose a task file. Reopen `/lh` to monitor or resume a
-trial. For scripts, [run a trial from the CLI](docs/en/guides/running/long-horizon.md#run-a-trial).
+Press **F4** to [add a model profile](docs/en/guides/configuration/models.md)
+and **F8** to open the user guide. Regular chat works without the controller.
 
-> **Work in progress.** Interfaces, file formats, and defaults still change between
-> releases.
+**Long-horizon runs require macOS or Linux and separate access to the private
+controller.** Follow the [controller setup guide](docs/en/guides/running/long-horizon.md#prepare-the-controller-and-model).
+Then check your installation from the iCode-LH directory. Replace `my-model`
+with the saved profile ID or its unique name. This check makes no model request.
 
-> **Use a modern terminal.** iCode works best in one such as
-> [Windows Terminal](https://github.com/microsoft/terminal) on Windows or
-> [Ghostty](https://ghostty.org) on macOS and Linux.
-
-## What is iCode?
-
-Let the screenshots speak for themselves.
-
-
-### Home
-
-The agent, model, approval mode and session at a glance, with agents (`#`), models (`$`),
-commands (`/`), files (`@`) and the shell (`!`) a keystroke away from the input bar.
-
-![iCode start screen with the Code Agent selected and an empty conversation sidebar](screenshots/homepage.png)
-
-### Chat
-
-Answers render as rich Markdown in the terminal, diagrams included.
-
-![A chat answer rendering an entity diagram and a formatted bullet list](screenshots/chat.png)
-
-### Workflows
-
-Watch a workflow run node by node, with each agent node's model, tool calls and token spend.
-
-![Workflow mode running the demo workflow, showing its node graph mid-run](screenshots/workflow.png)
-
-### Agents
-
-An agent is configuration, not code: instructions, tools, sub-agents, skills, MCP servers and
-memory, all edited in one place (**F2**).
-
-![The Agent Configuration screen editing the built-in Code Agent](screenshots/agents.png)
-
-### Models
-
-Model profiles from different providers side by side, switchable mid-conversation (**F4**).
-
-![The Model Configuration screen editing a DeepSeek profile that uses the Responses API](screenshots/models.png)
-
-### Diff
-
-Every file the agent changed, turn by turn or all at once, in unified or split view.
-
-![The diff viewer showing a change tree and a unified diff of a Python file](screenshots/diff.png)
-
-### Rollback
-
-Pick a turn, review the file changes that would be reverted, then discard the conversation
-after it.
-
-![The rollback dialog listing the file changes to revert after a chosen turn](screenshots/rollback.png)
-
-### Trajectory
-
-Where the time and tokens went (**F12**): model versus tools versus waiting, a per-turn
-breakdown, and token and cache usage.
-
-![The trajectory overview with time, token and parallelism breakdowns](screenshots/trajectory-overview.png)
-
-Every model call, hook and tool call in a turn, laid out on a timeline.
-
-![The trajectory timeline showing a turn's model cycles, hooks and tool calls](screenshots/trajectory-timeline.png)
-
-### Shell
-
-The shell (`!`) is a real terminal, so full-screen programs run in place with every keystroke
-forwarded to them: here `htop`, inside iCode, inside iCode, inside iCode.
-
-![Three nested iCode shells, the innermost running htop](screenshots/shell.png)
-
-## Run iCode
-
-Use this source checkout for `icode lh`. The PyPI and offline installation commands
-below install upstream iCode. All three options use the `icode` command.
-
-### From source
-
-[uv](https://github.com/astral-sh/uv) is the only prerequisite; it provisions Python 3.14
-for you. From a checkout:
-
-```bash
-uv sync --locked           # installs iCode-LH and its dev tools into .venv
-./scripts/fetch_rg.sh      # downloads the vendored ripgrep; Windows: .\scripts\fetch_rg.ps1
-uv run icode               # starts iCode; the package keeps our code name, `chrys`
+```sh
+uv run icode lh doctor -m my-model
 ```
 
-### Upstream iCode from PyPI
+## Try a task in chat
 
-[uv](https://docs.astral.sh/uv/getting-started/installation/) installs iCode from PyPI
-with Python 3.14 or 3.15. To select 3.15, use `uv tool install --python 3.15 iCode-TUI`.
-The offline packages bundle Python 3.14.
+> **Use a disposable Git checkout on an isolated host.** After you confirm a
+> run, both roles can write files and execute shell commands without asking
+> again. Delivery can change the target checkout directly. The external
+> controller cannot enforce the iCode sandbox, so runs are blocked when it is enabled.
 
-```bash
-uv tool install iCode-TUI   # upgrade later with `uv tool upgrade iCode-TUI`
-icode
+Start `uv run icode`, type `/lh` in chat, and press Enter. For example, in a
+Python project with a failing URL slug test, enter the following task.
+
+> Fix `slugify` in `slug.py`. Keep ASCII letters and digits, lowercase the
+> letters, collapse runs of separators into one hyphen, and trim edge hyphens.
+> For example, `slugify("Hello   World!")` should return `hello-world`.
+> Return `untitled` for an empty result. Leave the tests unchanged.
+
+Set **Project** to the disposable checkout and **Verification** to
+`python3 -B -m unittest -q`. Choose a new or empty **Output** directory outside
+the checkout. Set the budget to 1,200 seconds, then choose **Start** and review
+the settings.
+
+| Action | How it works |
+| --- | --- |
+| Monitor progress | Follow elapsed time, Worker and Reviewer call counts, and the most recent activity. |
+| Return to chat | Choose **Hide**. The run continues while the app stays open. Enter `/lh` to return. Avoid editing the same checkout during the run. |
+| Stop | Choose **Stop** and confirm. Work since the last saved revision may be lost. |
+| Resume | Open a recent trial, check the saved work ID and revision, then choose **Resume**. |
+| Inspect delivery | Check verification, acceptance, and delivery separately. Review the target checkout with `git status` and `git diff`. |
+
+Resume requires a valid `selection.json`. Keep the original project, task file,
+and output directory intact. For a trial started from the CLI, enter its
+**Output** directory, choose **Load output**, and supply the original settings.
+
+## Run the same task from a script
+
+Save the task as a UTF-8 file and substitute your own paths and model profile.
+The example sets a 20-minute budget.
+
+```sh
+uv run icode lh run \
+  --task /work/task.md -C /work/sample \
+  --output /work/results/slug-01 \
+  --task-id slugify --trial-id slug-01 \
+  -m my-model --budget-seconds 1200 \
+  --verify 'python3 -B -m unittest -q' --allow-unattended
+
+uv run icode lh status --output /work/results/slug-01
 ```
 
-Windows (x64) and Linux (x86-64 or ARM64, glibc 2.27 or later) need nothing else. On a Mac
-with Apple silicon, run `xcode-select --install` first.
-
-### Upstream iCode offline package
-
-On an Intel Mac, Windows on Arm or an older Linux, use the offline package, which bundles
-Python and every dependency. The install script downloads the one for your platform, checks
-it and installs it; run it again to upgrade:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/openJiuwen-ai/iCode/main/scripts/install.sh | sh
-```
-
-```powershell
-irm https://raw.githubusercontent.com/openJiuwen-ai/iCode/main/scripts/install.ps1 | iex   # Windows
-```
-
-On a machine without internet access, download the package from
-[Releases](https://github.com/openJiuwen-ai/iCode/releases) elsewhere, unpack it, then install
-and run iCode:
-
-```bash
-chmod +x ./icode            # Windows: skip this step
-./icode install             # Windows: .\icode.exe install
-icode                       # in a new terminal
-```
-
-[Getting started](docs/en/start/getting-started.md#offline-packages) lists the package for
-each platform and its requirements.
-
-## User guide
-
-Press **F8** inside iCode to open the built-in user guide, a complete walkthrough of using it.
-The same pages live in [`docs/`](docs/), in [English](docs/en/start/what-is-icode.md) and
-[简体中文](docs/zh-Hans/start/what-is-icode.md).
+Exit code `0` means the controller found a candidate. Check `verification`,
+`internal_accepted`, and `delivered` in the saved result. The
+[CLI guide](docs/en/guides/running/long-horizon.md#check-the-result-and-resume)
+explains how to resume with the saved work ID and revision.
 
 ## Privacy
 
-iCode does not collect your data. It has no telemetry, analytics or crash reporting, and it
-sends nothing about you or your work, usage data included, to us or to any other third party.
-What iCode itself sends goes only to destinations you configure: the model providers you add,
-the MCP servers your agents use, and any hooks or OpenTelemetry export you set up. The one
-exception is the update check: once a day, when it starts, iCode asks PyPI or GitHub for its
-newest version number so it can tell you about an update. That request carries none of your
-personal information or data, and you can turn it off with **Check for updates** in Settings.
-The web tools are off by default. If you turn them on for an agent, its search queries go to
-the search provider you configure, or to Exa's public search service (`mcp.exa.ai`) if you
-configure none, and the pages it reads are requested directly from their websites. Shell
-commands, skill scripts and workflows that you or your agents run are programs in their own
-right, with your network access, so what they send is up to them. Your data is yours alone, and
-we respect your privacy.
+Your configured model provider receives the task and relevant project context.
+Keep secrets out of prompts, verification commands, and the sample checkout.
+Treat the output directory as private because it can contain code and transcripts.
+The TUI saves typed tasks in `~/.chrys/lh-tasks/` and recent trial settings in
+`~/.chrys/lh-trials.json`. The controller keeps project state in `.pact/`.
 
-## Regulatory compliance
+## Credits and license
 
-iCode is solely a tool for orchestrating agents and workflows. It does not include or provide
-any AI model; every model it uses is one you connect to it. When you integrate AI models into
-iCode for a particular business or engineering use, you bear full responsibility for meeting
-the compliance obligations that use carries under the EU AI Act (Regulation (EU) 2024/1689)
-and any other applicable legal or regulatory framework.
+Thank you to the authors and contributors of
+[openJiuwen-ai/iCode](https://github.com/openJiuwen-ai/iCode) for the terminal
+UI, agent runtime, tools, and Agent Client Protocol support. This repository
+starts from [iCode revision `9ad99384`](https://github.com/openJiuwen-ai/iCode/commit/9ad993845920ccfad14d1409acf50f2cf89defc8).
+The original project maintains the development history of that code.
 
-## License
-
-iCode is open source under the [Apache License 2.0](LICENSE). It also contains and bundles
-third-party software, each part under its own license; [NOTICE](NOTICE) lists them with their
-copyright notices and license terms.
+iCode-LH is distributed under the [Apache License 2.0](LICENSE). See
+[NOTICE](NOTICE) for the original copyright and third-party attributions.

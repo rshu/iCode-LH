@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import os
 import shlex
 import shutil
@@ -19,6 +20,7 @@ from chrys.foundation.models.session_env import SessionEnvironment
 from chrys.foundation.platform import ShellInfo
 from chrys.foundation.platform.runtime_paths import build_shell_subprocess_env
 from chrys.foundation.text.tool_output import truncate_output as _truncate_output
+from chrys.foundation.tool_result_metadata import SHELL_EXIT_CODE_METADATA_KEY
 from chrys.service.tools.builtins.shell import (
     ShellTools,
     _await_pty_master_drained,
@@ -26,11 +28,12 @@ from chrys.service.tools.builtins.shell import (
     _process_carriage_returns,
     _strip_ansi,
     shell_progress_callback,
+    shell_result_metadata,
 )
 from tests.support.gc_isolation import earlier_tests_heap_frozen
 from tests.support.pty_masters import linux_style_master
 from tests.support.stopped_child import STOPS_ITSELF
-from tests.support.waiting import wait_for
+from tests.support.waiting import ENGINE_TURN_TIMEOUT, wait_for
 
 IS_UNIX = sys.platform != "win32"
 
@@ -618,6 +621,83 @@ async def test_pty_basic(shell: ShellTools) -> None:
     result = await shell.execute("echo pty_test", reason="test")
     assert "pty_test" in result
     assert "[exit_code: 0]" in result
+
+
+@pytest.fixture(params=[None, errno.EMFILE], ids=["no-devices", "emfile"])
+def exhausted_pty_shell(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ShellTools:
+    if not IS_UNIX:
+        pytest.skip("PTY allocation is Unix-only")
+    import pty
+
+    def exhausted() -> tuple[int, int]:
+        if request.param is None:
+            raise OSError("out of pty devices")
+        raise OSError(request.param, os.strerror(request.param))
+
+    monkeypatch.setattr(pty, "openpty", exhausted)
+    for variable in ("HOME", "USERPROFILE", "APPDATA"):
+        monkeypatch.setenv(variable, str(tmp_path))
+    return ShellTools(SessionEnvironment.capture(), shell=ShellInfo(name="sh", path="/bin/sh", args=["-c"]))
+
+
+async def test_pty_exhaustion_keeps_noninteractive_merged_output(exhausted_pty_shell: ShellTools) -> None:
+    script = """import os, sys
+assert not any(os.isatty(fd) for fd in (0, 1, 2))
+assert os.read(0, 1) == b''
+try:
+    os.open('/dev/tty', os.O_RDONLY)
+except OSError:
+    pass
+else:
+    raise SystemExit('unexpected controlling terminal')
+os.write(1, b'first\\n')
+os.write(2, b'second\\n')
+os.write(1, b'last')
+sys.exit(42)
+"""
+    shown: list[str] = []
+    metadata: dict[str, object] = {}
+
+    async def collect(lines: list[str]) -> None:
+        shown.extend(lines)
+
+    progress = shell_progress_callback.set(collect)
+    token = shell_result_metadata.set(metadata)
+    try:
+        command = f"{shlex.quote(sys.executable)} -I -c {shlex.quote(script)}"
+        result = await exhausted_pty_shell.execute(command, reason="test", timeout=ENGINE_TURN_TIMEOUT)
+    finally:
+        shell_result_metadata.reset(token)
+        shell_progress_callback.reset(progress)
+    assert result == "first\nsecond\nlast\n[exit_code: 42]"
+    assert shown == ["first", "second", "last"]
+    assert metadata[SHELL_EXIT_CODE_METADATA_KEY] == 42
+
+
+async def test_pty_exhaustion_cancellation_reaps_command(exhausted_pty_shell: ShellTools) -> None:
+    import psutil
+
+    pids: list[int] = []
+
+    async def ready(lines: list[str]) -> None:
+        pids.extend(map(int, lines))
+
+    script = "import os, signal; print(os.getpid(), flush=True); signal.pause()"
+    command = f"exec {shlex.quote(sys.executable)} -I -c {shlex.quote(script)}"
+    token = shell_progress_callback.set(ready)
+    task = asyncio.create_task(exhausted_pty_shell.execute(command, reason="test", timeout=ENGINE_TURN_TIMEOUT))
+    try:
+        await wait_for(lambda: pids or task.done(), timeout=ENGINE_TURN_TIMEOUT, description="shell printing its pid")
+        assert not task.done()
+        child = psutil.Process(pids[0])
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await wait_for(lambda: not child.is_running(), description="cancelled command reaped")
+    finally:
+        shell_progress_callback.reset(token)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 @pytest.mark.skipif(not IS_UNIX, reason="PTY not available on Windows")

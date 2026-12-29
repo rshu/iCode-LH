@@ -59,6 +59,7 @@ uv run icode lh run --task /work/task.md -C /work/project \
 - `-C` 默认使用当前目录。任务 ID 和试跑 ID 都必填，须以字母或数字开头，只能使用字母、数字、点、连字符和下划线。
 - 默认工作流为 `--workflow suite`，可用 `--workflow benchmark` 选择旧版工作流。默认控制策略为 `legacy`。选择 `--control-profile bounded` 时须使用 `suite` 并通过 `--verify` 提供检查命令。
 - 可用 `--max-turns 5` 限制实现轮数，用 `--max-role-calls 32` 限制角色调用次数，用 `--turn-timeout 600` 将单次调用的超时设为 600 秒。未指定的限制沿用控制器默认值。
+- 在 `suite` 工作流中，通过面板或 `--max-role-calls` 设置角色调用上限后，控制器会跳过验收后的可选复查，避免复查耗尽最后的调用次数。控制器仍会审核候选结果、运行指定的验证命令并负责交付。将角色调用上限留空即可沿用控制器的默认复查策略。
 
 ## 检查结果与恢复任务
 
@@ -69,6 +70,8 @@ uv run icode lh status --output /work/results/trial-01
 ```
 
 输出的 JSON 包含停止原因（`stop_reason`）、验证结果（`verification`）、控制器是否接受候选结果（`internal_accepted`）以及是否完成交付（`delivered`）。请查看目标项目中的 Git 差异并检查新增文件。
+
+如果之前的试跑显示 `accepted_fallback_retained` 且未交付，说明已验收的补丁仅完成了导出。恢复任务不会重置已用预算。请在 `selection.json` 中查看 `export_patch` 路径，应用补丁前先对照原工作区检查内容。
 
 | 控制器退出码 | 含义 |
 | --- | --- |

@@ -10,8 +10,8 @@ On Unix, commands run with stdout/stderr attached to a PTY and
 ``TERM=dumb`` so programs see terminal output streams but suppress most ANSI
 formatting.  Stdin is ``/dev/null`` and the PTY is not installed as a
 controlling terminal, so interactive terminal reads fail instead of triggering
-job-control stops.  On Windows, commands run with stdout/stderr pipes (no PTY
-available).
+job-control stops. If PTY allocation fails, a single pipe carries the same
+merged output. On Windows, commands run with separate stdout/stderr pipes.
 
 Each output stream is captured within a byte limit that keeps its head and
 tail (``foundation/platform/output_capture.py``), and the result is truncated
@@ -646,12 +646,21 @@ class _Command:
 
 
 async def _spawn_pty(command: str, shell: ShellInfo, cwd: str) -> _Command:
-    """Start *command* with its output on a PTY (Unix only)."""
-    master, slave = pty.openpty()
+    """Start *command* with merged output on a PTY or a pipe (Unix only)."""
     try:
-        # Set terminal size to 80x24
-        size = struct.pack("HHHH", 24, 80, 0, 0)
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, size)
+        master, slave = pty.openpty()
+    except OSError:
+        # Only allocation can fall back. Retrying a later error could run a
+        # command twice. Keep the same launch checks, session and null stdin.
+        logger.debug("Could not allocate a PTY for shell output, using a pipe", exc_info=True)
+        master, slave = os.pipe()
+        using_pty = False
+    else:
+        using_pty = True
+    try:
+        if using_pty:
+            size = struct.pack("HHHH", 24, 80, 0, 0)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, size)
 
         # Non-blocking master
         posix_os = cast(Any, os)
@@ -718,6 +727,9 @@ async def _spawn_pty(command: str, shell: ShellInfo, cwd: str) -> _Command:
 
     cleanup = AsyncExitStack()
     cleanup.callback(release_slave)
+    if not using_pty:
+        # Pipes retain unread bytes after the last writer closes.
+        release_slave()
     master_file = os.fdopen(master, "rb", 0)
     cleanup.callback(master_file.close)
     reader = asyncio.StreamReader()
@@ -733,7 +745,7 @@ async def _spawn_pty(command: str, shell: ShellInfo, cwd: str) -> _Command:
         # Spawned with setsid: the session carries the shell's pid.
         live=functools.partial(session_processes, proc.pid),
         stop=stop,
-        after_exit=drained,
+        after_exit=drained if using_pty else None,
         trace_file=_trace_file(argv),
     )
     try:
@@ -1275,7 +1287,7 @@ class ShellTools:
     async def _execute_pty(
         self, command: str, shell: ShellInfo, cwd: str, timeout: int | float, reason: str = ""
     ) -> tuple[CapturedOutput, int]:
-        """Run *command* in a PTY (Unix only). Returns ``(output, returncode)``."""
+        """Run *command* on Unix. Returns ``(merged output, returncode)``."""
         sandbox = guard.current()
         runtime = sandbox.active_runtime()
         reads = (

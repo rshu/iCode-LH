@@ -77,7 +77,11 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--budget-seconds", type=_seconds, help="Overall time budget, including resumed work")
     run.add_argument("--turn-timeout", type=_seconds, help="Timeout in seconds per role call")
     run.add_argument("--max-turns", type=_count, help="Maximum implementation turns")
-    run.add_argument("--max-role-calls", type=_count, help="Maximum calls across roles")
+    run.add_argument(
+        "--max-role-calls",
+        type=_count,
+        help="Maximum calls across roles. Capped suite runs deliver after acceptance without extra audit rounds.",
+    )
     run.add_argument("--work-id", type=_identifier, help="Resume the work ID from selection.json")
     run.add_argument("--expected-revision", type=int, help="Resume only this saved revision")
     return parser
@@ -153,6 +157,11 @@ def _run_arguments(args: argparse.Namespace, model_id: str, controller: Controll
         "--control-profile",
         args.control_profile,
     ]
+    if args.workflow == "suite" and args.max_role_calls is not None:
+        # The optional post-acceptance audit can spend the last role call and
+        # retain the accepted export without delivering it. Keep the controller's
+        # normal verification, acceptance and workspace checks on the delivery path.
+        result.append("--early-audit-max-rounds=0")
     for option, value in (
         ("verify", args.verify),
         ("budget-seconds", args.budget_seconds),

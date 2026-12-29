@@ -168,6 +168,30 @@ def test_output_and_configuration_are_not_task_sources(launch, tmp_path, capsys)
     assert "different trial" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "extra,capped_suite",
+    [
+        ([], False),
+        (["--max-turns", "3", "--budget-seconds", "3600"], False),
+        (["--workflow", "benchmark", "--max-role-calls", "30"], False),
+        (["--max-role-calls", "30"], True),
+        (["--control-profile", "bounded", "--max-role-calls", "30"], True),
+    ],
+)
+@pytest.mark.parametrize("resume", [False, True])
+def test_post_acceptance_audit_policy(launch, tmp_path, extra, capped_suite, resume) -> None:
+    if resume:
+        _record(tmp_path / "evidence")
+        launch.extend(["--work-id", "work-7", "--expected-revision", "7"])
+    args = long_horizon.build_parser().parse_args([*launch, "--verify", "make test", *extra])
+    controller = lh_runtime.Controller.locate(None)
+    command = long_horizon._run_arguments(args, "demo", controller)
+    audit = [arg for arg in command if arg.startswith("--early-audit-max-rounds")]
+    assert audit == (["--early-audit-max-rounds=0"] if capped_suite else [])
+    assert ("--max-role-calls=30" in command) == ("--max-role-calls" in extra)
+    assert "--verify=make test" in command
+
+
 @pytest.mark.parametrize("resume", [False, True])
 def test_real_child_contract_and_private_home_cleanup(launch, tmp_path, monkeypatch, capfd, resume) -> None:
     # The public test runs a local argv recorder in place of the optional private controller.

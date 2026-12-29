@@ -36,6 +36,8 @@ Built-in agents do not enable `web_search` or `web_fetch` by default. Even when 
 
 The primary tool in `shell` takes the detected shell name, such as `zsh`, `bash`, `pwsh`, `powershell`, or `cmd`. On Windows, `git_bash` is also provided when Git Bash is detected.
 
+On macOS and Linux, if the shell tool cannot allocate a pseudo-terminal, it uses a pipe for combined standard output and error. The command still runs once with no interactive input. Programs that detect a pipe may buffer or format their output differently.
+
 When a session has additional working folders (workspace reference folders or extra directories from an ACP client), `list_workspace_dirs` is also provided to list those folders and flag any unavailable ones.
 
 ## Sub-agent tool names

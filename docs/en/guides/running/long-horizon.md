@@ -108,6 +108,11 @@ uv run icode lh run --task /work/task.md -C /work/project \
 - To limit work, add `--max-turns 5` for implementation turns, `--max-role-calls 32`
   for role calls or `--turn-timeout 600` for seconds per call. Omitted limits
   use the controller's defaults.
+- In the suite workflow, setting **Max role calls** or `--max-role-calls`
+  skips the optional audit after acceptance. The controller still checks the
+  candidate, runs the supplied verification command and handles delivery.
+  This keeps a second review from using the last calls after acceptance.
+  Leave the role limit blank to use the controller's normal audit policy.
 
 ## Check the result and resume
 
@@ -123,6 +128,11 @@ The JSON shows why the trial stopped (`stop_reason`), the check result
 (`verification`), whether the controller accepted the candidate
 (`internal_accepted`) and whether it delivered the changes (`delivered`).
 Check the target project's Git diff and review any new files.
+
+If an earlier run shows `accepted_fallback_retained` with **Delivered No**,
+the accepted patch is still an export. Resuming does not reset the spent
+budget. Check the `export_patch` path in `selection.json` and review the
+patch against the original checkout before applying it.
 
 | Controller exit code | Meaning |
 | --- | --- |

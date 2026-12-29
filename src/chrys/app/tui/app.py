@@ -43,7 +43,7 @@ from chrys.app.parsing import (
     WORKDIR_OPTIONS,
     SanitizingArgumentParser,
     WorkspaceHelpFormatter,
-    add_startup_session_option,
+    add_tui_startup_options,
 )
 from chrys.app.tui.behaviors.insert_clipboard import INSERT_CLIPBOARD_BINDINGS, copy_with_insert, paste_with_insert
 from chrys.app.tui.behaviors.right_click_copy import cancel_textual_mouse_chain
@@ -335,11 +335,13 @@ class ChrysApp(TuiVariableDefaultsMixin, App):
         update_check: UpdateCheck | None = None,
         idle_mutation_cleanup: Callable[[], None] | None = None,
         show_startup_loading: bool = False,
+        startup_long_horizon: bool = False,
         terminal_report: TerminalReport | None = None,
     ) -> None:
         from chrys.service.state.store import JsonFileStateStore
 
         self._show_startup_loading = show_startup_loading
+        self._startup_long_horizon = startup_long_horizon
         # What the terminal answered when asked before the app took its input; None when it was not asked.
         self._terminal_report = terminal_report
         self._startup_loading_indicator: ChrysLoadingIndicator | None = None
@@ -1445,6 +1447,8 @@ class ChrysApp(TuiVariableDefaultsMixin, App):
             # Only once the session asked for is open: cleanup must not prune its file backups.
             if opened and self._idle_mutation_cleanup is not None:
                 self._idle_mutation_cleanup()
+            if opened and self._startup_long_horizon and not self.exiting:
+                await screen.open_startup_long_horizon()
 
     async def _publish_startup_warnings(self, *, defer_migration_notice: bool = False) -> None:
         warnings, self._startup_warnings = self._startup_warnings, []
@@ -1850,9 +1854,9 @@ def main(app_cls: type[ChrysApp] = ChrysApp) -> None:
     # Early argparse prose remains English; dynamic error details are sanitized.
     parser = SanitizingArgumentParser(
         formatter_class=WorkspaceHelpFormatter,
-        description=f"{APP_DISPLAY_NAME} - A general-purpose extensible agent platform for rapidly building and evolving custom agents.",
+        description="iCode-LH opens long-horizon tasks in the terminal. Use --chat for regular chat.",
     )
-    add_startup_session_option(parser)
+    add_tui_startup_options(parser)
     parser.add_argument(
         "-a", "--agent", default="", help="Start with the given agent profile id, name, or display name."
     )
@@ -1966,6 +1970,7 @@ def main(app_cls: type[ChrysApp] = ChrysApp) -> None:
                 opened_identity=state_store.sessions_root_identity,
             ),
             show_startup_loading=True,
+            startup_long_horizon=not args.chat and not args.session,
             terminal_report=terminal_report,
         )
         try:

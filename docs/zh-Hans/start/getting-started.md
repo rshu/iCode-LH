@@ -4,7 +4,19 @@
 
 ## 1. 安装 iCode
 
-推荐使用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 安装。PyPI 版支持 Python 3.14 和 3.15，uv 会在需要时自动下载 Python。
+使用 **iCode-LH** 时，先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/) 和 Git，再运行以下命令。执行长程任务还需[单独配置获授权的私有控制器](../guides/running/long-horizon.md#准备控制器和模型)。
+
+```shell
+git clone https://github.com/rshu/iCode-LH.git
+cd iCode-LH
+uv sync --locked
+```
+
+请直接前往[第 2 步](#2-在工作目录中启动-icode)启动 iCode-LH。下方的 PyPI 和离线安装包安装的是上游 iCode。
+
+### 通过 PyPI 安装上游 iCode
+
+PyPI 版支持 Python 3.14 和 3.15，uv 会在需要时自动下载 Python。
 
 ```shell
 uv tool install iCode-TUI
@@ -112,7 +124,11 @@ icode uninstall --purge
 
 建议在已纳入 Git 管理或可安全恢复的项目中体验本教程。在让智能体改代码前，先保存未落盘的文件并提交已有变更，便于对照改动和随时回退。
 
-在终端进入项目目录并启动：
+在 iCode-LH 源码根目录运行 `uv run icode -C <working-directory>`。启动完成后会打开长程任务面板。可以填写新任务或载入最近的试跑，确认后才会执行。
+
+要跟随下面的对话教程，请按 **Esc** 或选择 **对话**。也可以用 `uv run icode --chat -C <working-directory>` 直接进入对话。输入 `/lh` 可重新打开任务面板。
+
+如果安装的是上游 iCode，请进入项目目录后启动。
 
 ```shell
 cd <working-directory>

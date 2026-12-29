@@ -28,7 +28,7 @@ Use `/man` to view help for built-in slash commands:
 
 The table below lists all built-in slash commands in iCode.
 
-While the agent is running, most commands appear dimmed in the `/` list and show a warning if you press **Enter**. Only `/btw`, `/copy`, `/diff`, `/approval`, `/models`, `/agents`, `/runtime`, `/usage`, `/help`, and `/man` remain available.
+While the agent is running, most commands appear dimmed in the `/` list and show a warning if you press **Enter**. The commands `/btw`, `/copy`, `/diff`, `/approval`, `/models`, `/agents`, `/runtime`, `/usage`, `/help`, and `/man` remain available. In iCode-LH, `/lh` can also reopen the monitor for a running trial.
 
 Notation:
 
@@ -69,6 +69,7 @@ Notation:
 | `/usage` | — | Open the token usage window showing totals, trends, and speed across sessions. See [Check token usage and speed](../guides/daily-use/sessions.md#check-token-usage-and-speed). | — |
 | `/settings [tab]` | — | Open the settings dialog. See [Configure iCode settings](../guides/configuration/settings.md#settings-dialog). | `tab`: open a specific tab (`general`, `models`, `safety`, `sessions`, `tools`, `notifications`). Omit and press **Space** or **Enter** to list tabs. |
 | `/plugins [command] [args]` | — | [View installed plugins and shortcuts](../guides/extensions/using-plugins.md). | Choose **Manage extensions** to open F2. Use `/plugins list --scope user` to see global settings. |
+| `/lh` | — | Reopen the [long-horizon task panel](../guides/running/long-horizon.md) shown at startup in iCode-LH. Start or resume a trial when chat is idle. | — |
 | `/workflow` | — | Open Workflow mode and pick a workflow. See [Create and run workflows](../guides/running/workflows.md). | — |
 | `/help` | — | Open the "iCode User Guide" dialog. Also available via **F8** or `f8 Help` in the footer. | — |
 | `/man [command]` | — | Show help for built-in slash commands. | No argument: press **Space** or **Enter** to list commands.<br>`command`: command name or alias to display usage, description, aliases, and options. |

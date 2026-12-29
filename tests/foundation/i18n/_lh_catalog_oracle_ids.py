@@ -33,6 +33,7 @@ LH_MESSAGE_IDS = frozenset(
         "tui.lh.missing",
         "tui.lh.model",
         "tui.lh.model_hint",
+        "tui.lh.navigation",
         "tui.lh.no",
         "tui.lh.occupied",
         "tui.lh.optional",

@@ -9372,11 +9372,11 @@ msgstr "验证  {verification}    已接受  {accepted}    已交付  {delivered
 msgid "tui.lh.choose_task"
 msgstr "请在任务描述和任务文件路径中任选一项填写。"
 
-#. English: Close
-#. chrys-meta={"fingerprint":"b539b71b98c3530fcd17b6257d0bcdd95ec41dbd6ba78a0b8ad40de8ddc5103e","multiline":false,"placeholders":[]}
+#. English: Chat
+#. chrys-meta={"fingerprint":"6f3d1883841694bc43cd5e19295cc29be33ce21fe16df5c5ebc23e4a823d0b32","multiline":false,"placeholders":[]}
 #: src/chrys/app/tui/lh_text.py
 msgid "tui.lh.close"
-msgstr "关闭"
+msgstr "对话"
 
 #. English: Allow unattended execution?
 #. chrys-meta={"fingerprint":"03f5fb6d34c3baff42aeb0016f77f843e2693025edae7133c5965705e70c7e24","multiline":false,"placeholders":[]}
@@ -9466,11 +9466,17 @@ msgstr "此输出目录下没有已保存的 selection.json。恢复需要已保
 msgid "tui.lh.model"
 msgstr "模型"
 
-#. English: Local profile ID or name · F4 to configure
-#. chrys-meta={"fingerprint":"3e5fcdddbe303a978b70112dd19e3926082714dbb8abcd6524835df44ac44c70","multiline":false,"placeholders":[]}
+#. English: Local profile ID or name · F4 in chat to configure
+#. chrys-meta={"fingerprint":"89cf3ce04d3ca58f4a3b25d6f213a8cbb458617d07b7aaea4b527f3e4c6c633d","multiline":false,"placeholders":[]}
 #: src/chrys/app/tui/lh_text.py
 msgid "tui.lh.model_hint"
-msgstr "本地模型 ID 或名称 · 按 F4 配置"
+msgstr "本地模型 ID 或名称 · 在对话中按 F4 配置"
+
+#. English: Esc for chat · /lh to return
+#. chrys-meta={"fingerprint":"bc4dd8ae4d7556f2011f1e87430b184a4c4d112b48d375f5d94aa531d75ba59a","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.navigation"
+msgstr "按 Esc 进入对话 · 输入 /lh 返回"
 
 #. English: No
 #. chrys-meta={"fingerprint":"1b99337ed7dffb10392933796a168aafaa278554d8694f8ae9ea9245089726e6","multiline":false,"placeholders":[]}

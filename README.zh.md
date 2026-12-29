@@ -1,8 +1,8 @@
 # iCode-LH
 
-简体中文 | [English](README.md)
+简体中文 · [English](README.md) · [长程任务指南](docs/zh-Hans/guides/running/long-horizon.md)
 
-iCode-LH 让你在终端里启动、跟踪和恢复长程编程任务。你写明需求和验证方法，Worker 负责修改代码，Reviewer 独立检查结果。控制器根据反馈安排后续修复并保存进度。你可以在对话中输入 `/lh` 打开任务面板，也可以在脚本里调用 `icode lh`。
+iCode-LH 让你在终端里启动、跟踪和恢复长程编程任务。你写明需求和验证方法，Worker 负责修改代码，Reviewer 独立检查结果。控制器根据反馈安排后续修复并保存进度。你可以使用任务面板，也可以在脚本里调用 `icode lh`。
 
 iCode-LH 是基于 [openJiuwen-ai/iCode](https://github.com/openJiuwen-ai/iCode) 开发的独立项目。感谢 iCode 的维护者和所有贡献者提供终端界面、智能体运行环境、工具和 Agent Client Protocol 支持。
 
@@ -17,7 +17,11 @@ uv sync --locked
 uv run icode
 ```
 
-首次启动后，按 **F4** [在本地保存模型配置](docs/zh-Hans/guides/configuration/models.md)，按 **F8** 打开用户指南。普通对话可以直接使用。
+用 `icode` 或 `icode serve` 启动新会话时，默认打开**长程任务面板**。你可以填写新任务，也可以打开最近的试跑。只有选择 **启动** 或 **恢复** 并确认后，任务才会执行。
+
+按 **Esc** 或选择 **对话** 进入普通对话。在对话中，按 **F4** [配置本地模型](docs/zh-Hans/guides/configuration/models.md)，按 **F8** 查看帮助，输入 `/lh` 重新打开任务面板。普通对话无需控制器。
+
+要直接进入对话，可运行 `uv run icode --chat`，浏览器版用 `icode serve --chat`。指定 `-s` 或 `--session` 时，iCode 会照常恢复指定会话。
 
 ### 准备长程任务
 
@@ -29,11 +33,11 @@ uv run icode lh doctor -m my-model
 
 > **请在虚拟机等隔离环境中使用可信项目的可丢弃副本。** Worker 和 Reviewer 都能跳过审批执行 Shell 命令、写入文件，交付时可能直接修改项目。外部控制器无法执行 iCode 的沙箱限制，启用该沙箱时无法启动长程任务。每次新试跑都应在项目之外使用新的输出目录或空目录。
 
-## 在对话里修复一个 Python 问题
+## 用任务面板修复一个 Python 问题
 
 假设你的 Python 项目位于 `/work/sample`。`slugify` 把连续的空格转换成了多个连字符，你希望它只保留一个。
 
-1. 运行 `uv run icode`，在对话空闲时输入 `/lh`。将“项目目录”设为 `/work/sample`，核对模型和输出目录。
+1. 运行 `uv run icode`，在任务面板中将“项目目录”设为 `/work/sample`，核对模型和输出目录。
 2. 在“任务描述”中输入下面的需求。也可以把需求写入 UTF-8 文件，改填“任务文件”。两项只填一项。
 
    > 修复 `slug.py` 中的 `slugify`。保留 ASCII 字母和数字，将字母转为小写，把连续的其他字符合并为一个连字符，并去掉首尾的连字符。例如，`slugify("Hello   World!")` 应返回 `hello-world`。如果结果为空，返回 `untitled`。请保留原有测试，不要修改测试文件。
@@ -46,7 +50,7 @@ uv run icode lh doctor -m my-model
 
 选择 **停止** 或退出 iCode 会关闭控制器，上次保存之后的进度可能丢失。只有输出目录中存在有效的 `selection.json` 时才能恢复。
 
-输入 `/lh`，从“打开最近的试跑…”中选择记录，核对原有设置和交付情况，选择 **恢复** 并再次确认。面板会自动读取工作 ID 和修订号，已用预算继续累计。
+在任务面板的“打开最近的试跑…”中选择记录，核对原有设置和交付情况，选择 **恢复** 并再次确认。面板会自动读取工作 ID 和修订号，已用预算继续累计。
 
 ## 从命令行运行
 

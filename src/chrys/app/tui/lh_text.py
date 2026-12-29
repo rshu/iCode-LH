@@ -7,12 +7,13 @@ from __future__ import annotations
 from chrys.foundation.i18n import msg
 
 TITLE = msg("tui.lh.title", fallback="Long-horizon tasks")
+NAVIGATION = msg("tui.lh.navigation", fallback="Esc for chat · /lh to return")
 RECENT = msg("tui.lh.recent", fallback="Open a recent trial…")
 PROMPT = msg("tui.lh.prompt", fallback="Task")
 TASK = msg("tui.lh.task", fallback="Task file")
 TASK_HINT = msg("tui.lh.task_hint", fallback="Use a UTF-8 file instead of typing a task above")
 MODEL = msg("tui.lh.model", fallback="Model")
-MODEL_HINT = msg("tui.lh.model_hint", fallback="Local profile ID or name · F4 to configure")
+MODEL_HINT = msg("tui.lh.model_hint", fallback="Local profile ID or name · F4 in chat to configure")
 WORKDIR = msg("tui.lh.workdir", fallback="Project")
 OUTPUT = msg("tui.lh.output", fallback="Output")
 VERIFY = msg("tui.lh.verify", fallback="Verification")
@@ -30,7 +31,7 @@ START = msg("tui.lh.start", fallback="Start")
 RESUME = msg("tui.lh.resume", fallback="Resume")
 LOAD = msg("tui.lh.load", fallback="Load output")
 RESET = msg("tui.lh.reset", fallback="New trial")
-CLOSE = msg("tui.lh.close", fallback="Close")
+CLOSE = msg("tui.lh.close", fallback="Chat")
 OCCUPIED = msg(
     "tui.lh.occupied",
     fallback="Choose an empty output directory or use Load output to open a saved trial.",

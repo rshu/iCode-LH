@@ -9332,8 +9332,8 @@ msgstr ""
 msgid "tui.lh.choose_task"
 msgstr ""
 
-#. English: Close
-#. chrys-meta={"fingerprint":"b539b71b98c3530fcd17b6257d0bcdd95ec41dbd6ba78a0b8ad40de8ddc5103e","multiline":false,"placeholders":[]}
+#. English: Chat
+#. chrys-meta={"fingerprint":"6f3d1883841694bc43cd5e19295cc29be33ce21fe16df5c5ebc23e4a823d0b32","multiline":false,"placeholders":[]}
 #: src/chrys/app/tui/lh_text.py
 msgid "tui.lh.close"
 msgstr ""
@@ -9426,10 +9426,16 @@ msgstr ""
 msgid "tui.lh.model"
 msgstr ""
 
-#. English: Local profile ID or name · F4 to configure
-#. chrys-meta={"fingerprint":"3e5fcdddbe303a978b70112dd19e3926082714dbb8abcd6524835df44ac44c70","multiline":false,"placeholders":[]}
+#. English: Local profile ID or name · F4 in chat to configure
+#. chrys-meta={"fingerprint":"89cf3ce04d3ca58f4a3b25d6f213a8cbb458617d07b7aaea4b527f3e4c6c633d","multiline":false,"placeholders":[]}
 #: src/chrys/app/tui/lh_text.py
 msgid "tui.lh.model_hint"
+msgstr ""
+
+#. English: Esc for chat · /lh to return
+#. chrys-meta={"fingerprint":"bc4dd8ae4d7556f2011f1e87430b184a4c4d112b48d375f5d94aa531d75ba59a","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.navigation"
 msgstr ""
 
 #. English: No

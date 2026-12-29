@@ -5,7 +5,7 @@ English · [简体中文](README.zh.md) · [Long-horizon guide](docs/en/guides/r
 iCode-LH is a terminal coding assistant for tasks that take several rounds of
 implementation and review. Give it a Git checkout, a task, and a command that
 checks the result. A **Worker** makes the change. A **Reviewer** checks it
-independently. You can follow both roles in `/lh`, stop a run, and resume from
+independently. You can follow both roles in the task panel, stop a run, and resume from
 a saved revision after restarting the app.
 
 This independent project builds on [iCode](https://github.com/openJiuwen-ai/iCode)
@@ -24,8 +24,17 @@ uv sync --locked
 uv run icode
 ```
 
-Press **F4** to [add a model profile](docs/en/guides/configuration/models.md)
-and **F8** to open the user guide. Regular chat works without the controller.
+On a fresh launch, `icode` and `icode serve` open the **long-horizon task panel**.
+Enter a new task or open a recent trial. Nothing runs until you choose **Start**
+or **Resume** and confirm.
+
+Press **Esc** or choose **Chat** to enter regular chat. From chat, press **F4**
+to [add a model profile](docs/en/guides/configuration/models.md), **F8** for
+help, or enter `/lh` to reopen the panel. Chat works without the controller.
+
+To go straight to chat, use `uv run icode --chat` in the terminal or
+`icode serve --chat` for browser sessions. With `-s` / `--session`, iCode
+restores the requested session.
 
 **Long-horizon runs require macOS or Linux and separate access to the private
 controller.** Follow the [controller setup guide](docs/en/guides/running/long-horizon.md#prepare-the-controller-and-model).
@@ -36,15 +45,15 @@ with the saved profile ID or its unique name. This check makes no model request.
 uv run icode lh doctor -m my-model
 ```
 
-## Try a task in chat
+## Try a task
 
 > **Use a disposable Git checkout on an isolated host.** After you confirm a
 > run, both roles can write files and execute shell commands without asking
 > again. Delivery can change the target checkout directly. The external
 > controller cannot enforce the iCode sandbox, so runs are blocked when it is enabled.
 
-Start `uv run icode`, type `/lh` in chat, and press Enter. For example, in a
-Python project with a failing URL slug test, enter the following task.
+Start `uv run icode`. In the task panel, try this example for a Python
+project with a failing URL slug test.
 
 > Fix `slugify` in `slug.py`. Keep ASCII letters and digits, lowercase the
 > letters, collapse runs of separators into one hyphen, and trim edge hyphens.

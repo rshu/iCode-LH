@@ -4,7 +4,16 @@
 
 First, [install iCode](../../start/getting-started.md#1-install-icode) on the host machine (the server). The browser only renders the UI—all file edits and commands run on the server with the permissions of the OS user who started the service. All visitors share the server's configuration, files, and sessions without separate user accounts.
 
-If no model is configured yet, [configure a model](../../start/getting-started.md#3-configure-a-model) after your first login. Keep the browser tab connected while a task runs; closing, refreshing, or losing the connection interrupts it.
+In iCode-LH, a fresh browser session opens the [long-horizon task panel](long-horizon.md).
+You can enter a task or load a recent trial. Runs require the private controller
+on the server and your confirmation. Press **Esc** or choose **Chat** for
+regular chat. Enter `/lh` to reopen the panel.
+
+To start in chat, use `icode serve --chat` with your usual authentication
+options. From the source checkout, run `uv run icode serve --chat --auth-required`.
+To restore a session, use `-s` / `--session` as usual.
+
+If no model is configured yet, press **F4** in chat to [configure a model](../../start/getting-started.md#3-configure-a-model). Keep the browser tab connected while a task runs. Closing, refreshing, or losing the connection interrupts it.
 
 Choose the setup that matches your environment:
 
@@ -28,7 +37,7 @@ Enter and confirm a nonempty browser login password when prompted (omitting auth
 
 ### 2. Log in through the browser
 
-Open `http://localhost:7777` and enter your password. iCode uses the server's existing model profiles; send "Hello" to verify.
+Open `http://localhost:7777` and enter your password. iCode uses the server's existing model profiles. Send "Hello" from chat to verify the connection.
 
 The startup directory is the initial working directory—click the bottom-right path to [change working directories](../daily-use/workspaces.md#change-the-working-directory-during-a-session). Pass `icode serve -s <id>` to open a saved session (in its saved directory) for each new browser connection; if another tab or terminal holds that session, close it and click **Retry**, or click **Start new session**.
 

@@ -50,6 +50,16 @@ def add_startup_session_option(parser: argparse._ActionsContainer) -> None:
     )
 
 
+def add_tui_startup_options(parser: argparse._ActionsContainer) -> None:
+    """Keep native, browser and top-level help aligned on the initial TUI screen."""
+    add_startup_session_option(parser)
+    parser.add_argument(
+        "--chat",
+        action="store_true",
+        help="Open regular chat directly. Fresh sessions otherwise open the long-horizon task panel.",
+    )
+
+
 def add_help_option(parser: argparse.ArgumentParser) -> None:
     """Give *parser*, built with ``add_help=False``, the usual ``-h``/``--help`` with a capitalized description."""
     parser.add_argument(

@@ -14,6 +14,7 @@ from chrys.app.parsing import (
     SanitizingArgumentParser,
     WorkspaceHelpFormatter,
     add_startup_session_option,
+    add_tui_startup_options,
     is_plugin_host_command,
 )
 from chrys.foundation.branding import APP_COMMAND, APP_DISPLAY_NAME
@@ -127,7 +128,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Help-only parser; real dispatch lives in ``main()``."""
     parser = SanitizingArgumentParser(
         prog=APP_COMMAND,
-        description=f"{APP_DISPLAY_NAME} is a general-purpose extensible agent platform.",
+        description="iCode-LH opens long-horizon tasks in the terminal. Use --chat for regular chat.",
         epilog=(
             "Commands:\n"
             "  run         Run an agent headlessly until the final response\n"
@@ -159,7 +160,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-v", "--version", action="store_true", help=f"Print the {APP_DISPLAY_NAME} version and exit")
 
     tui_options = parser.add_argument_group("TUI options")
-    add_startup_session_option(tui_options)
+    add_tui_startup_options(tui_options)
     tui_options.add_argument(
         "-a",
         "--agent",

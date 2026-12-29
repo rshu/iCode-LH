@@ -559,6 +559,7 @@ def test_main_passes_startup_args_to_app(
     assert asked == [(True, Settings().chat_image_graphics)]
     assert captured_kwargs["terminal_report"] is terminal_report
     assert captured_kwargs["startup_session_id"] == "abc123abc123"
+    assert captured_kwargs["startup_long_horizon"] is False
     assert captured_kwargs["profile_name"] == "Code"
     assert captured_kwargs["apply_saved_model_on_restore"] is False
     # ``-C`` must chdir before bootstrap: the workdir names the workdir
@@ -1622,7 +1623,7 @@ def workspace_argv(monkeypatch, tmp_path, frozen_earlier_heap):
     monkeypatch.chdir(tmp_path)
     messages = []
 
-    def launch(args, examine):
+    def launch(args, examine, *, with_profiles=True):
         class HeadlessTui(ChrysApp):
             CSS_PATH = Path(sys.modules[ChrysApp.__module__].__file__).with_name("chrys.tcss")
 
@@ -1638,7 +1639,8 @@ def workspace_argv(monkeypatch, tmp_path, frozen_earlier_heap):
                     messages.append(str(message))
                 super().exit(result, return_code, message)
 
-        monkeypatch.setattr(sys, "argv", ["icode", "-a", profile.name, "-m", "mock-profile", *args])
+        profiles = ["-a", profile.name, "-m", "mock-profile"] if with_profiles else []
+        monkeypatch.setattr(sys, "argv", ["icode", *profiles, *args])
         tui_app.main(app_cls=HeadlessTui)
 
     return JsonFileStateStore(), launch, messages

@@ -33,7 +33,7 @@ from rich.console import Console
 
 from chrys import __version__
 from chrys.app.cli.app import _TUI_SUBPROCESS_COMMAND
-from chrys.app.parsing import add_startup_session_option, startup_session_id
+from chrys.app.parsing import add_tui_startup_options, startup_session_id
 from chrys.app.tui.clipboard import BROWSER_CLIPBOARD_META_TYPE
 from chrys.app.tui.util.logo import TUI_LOGO
 from chrys.foundation.branding import APP_COMMAND, APP_DISPLAY_NAME
@@ -344,12 +344,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Enable textual-serve debug mode and Textual devtools for spawned app sessions.",
     )
-    add_startup_session_option(parser)
+    add_tui_startup_options(parser)
     return parser
 
 
 def build_tui_command(
-    session_id: str | None = None, *, sandbox: bool | None = None, on_unavailable: str | None = None
+    session_id: str | None = None, *, chat: bool = False, sandbox: bool | None = None, on_unavailable: str | None = None
 ) -> str:
     """Return the shell command used by textual-serve to launch the Chrys TUI."""
     from chrys.foundation.sandbox.startup import startup_flags
@@ -357,6 +357,8 @@ def build_tui_command(
     argv = [*_entrypoint_argv(), _TUI_SUBPROCESS_COMMAND, *startup_flags(sandbox, on_unavailable)]
     if session_id is not None:
         argv.extend(["--session", startup_session_id(session_id)])
+    if chat:
+        argv.append("--chat")
     return _shell_join(argv)
 
 
@@ -1188,7 +1190,9 @@ def run_command(args: argparse.Namespace) -> None:
     if auth_config is not None:
         server_kwargs["auth_config"] = auth_config
     server = server_class(
-        build_tui_command(args.session, sandbox=args.sandbox, on_unavailable=args.sandbox_on_unavailable),
+        build_tui_command(
+            args.session, chat=args.chat, sandbox=args.sandbox, on_unavailable=args.sandbox_on_unavailable
+        ),
         **server_kwargs,
     )
     try:

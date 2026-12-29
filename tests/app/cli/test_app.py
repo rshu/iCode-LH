@@ -257,6 +257,8 @@ def test_chrys_help_shows_top_level_modes(monkeypatch, capsys) -> None:
     assert "--profile PROFILE" not in out.out
     assert "-s SESSION" in out.out
     assert "--session SESSION" in out.out
+    assert "--chat" in out.out
+    assert "long-horizon" in out.out
     assert "-a AGENT" in out.out
     assert "--agent AGENT" in out.out
     assert "agent profile id, name," in out.out

@@ -22,5 +22,7 @@ class FakeServer:
         self.debug = debug
 
 
-def fixed_tui_command(_session: str | None, *, sandbox: bool | None = None, on_unavailable: str | None = None) -> str:
+def fixed_tui_command(
+    _session: str | None, *, chat: bool = False, sandbox: bool | None = None, on_unavailable: str | None = None
+) -> str:
     return "chrys __tui_subprocess__"

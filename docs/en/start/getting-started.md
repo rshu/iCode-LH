@@ -4,7 +4,22 @@ This tutorial walks through installing iCode, configuring a model, and using age
 
 ## 1. Install iCode
 
-Install iCode with [uv](https://docs.astral.sh/uv/getting-started/installation/). The PyPI package supports Python 3.14 and 3.15. uv downloads Python if needed.
+For **iCode-LH**, install [uv](https://docs.astral.sh/uv/getting-started/installation/)
+and Git, then run these commands. Long-horizon runs also need
+[separate access to the private controller](../guides/running/long-horizon.md#prepare-the-controller-and-model).
+
+```shell
+git clone https://github.com/rshu/iCode-LH.git
+cd iCode-LH
+uv sync --locked
+```
+
+Continue to [step 2](#2-start-icode-in-a-working-directory) to launch iCode-LH.
+The PyPI and offline packages below install upstream iCode.
+
+### Upstream iCode from PyPI
+
+The PyPI package supports Python 3.14 and 3.15. uv downloads Python if needed.
 
 ```shell
 uv tool install iCode-TUI
@@ -112,7 +127,15 @@ If you configured a custom session directory: when set to an **absolute path**, 
 
 Use a Git-tracked project or a directory you can safely restore. Save any unsaved files and commit existing changes before asking an agent to edit code so you can review or revert changes easily.
 
-Navigate to your working directory and launch iCode:
+From the iCode-LH checkout, run `uv run icode -C <working-directory>`.
+The long-horizon task panel opens after startup. You can enter a task or
+load a recent trial. Neither runs until you confirm.
+
+For the chat tutorial below, press **Esc** or choose **Chat**.
+You can also launch directly with `uv run icode --chat -C <working-directory>`.
+Enter `/lh` in chat to reopen the panel.
+
+If you installed the upstream `icode` command, launch it from your working directory.
 
 ```shell
 cd <working-directory>

@@ -543,7 +543,7 @@ class MainScreen(RightClickScreenCopyMixin, Screen):
             confirm_switch=self._confirm_workspace_switch,
             workflow_mode=lambda: self._workflow.workflow_mode,
             is_topmost=lambda: self.app.screen is self,
-            wait_after_edit=self._wait_after_workspace_edit,
+            wait_after_edit=self._wait_for_agent_load_dismissal,
             apply_change=self._workspace_actions.apply_change,
             locale_controller=self._locale_controller,
         )
@@ -1009,6 +1009,11 @@ class MainScreen(RightClickScreenCopyMixin, Screen):
             self._language_localizer(),
             LANGUAGE_UNKNOWN_LOCALE.bind(locale=requested_locale),
         )
+
+    async def open_startup_long_horizon(self) -> None:
+        """Leave startup errors and any dialog the user already opened in front."""
+        if await self._wait_for_agent_load_dismissal() and self._can_switch_app_mode():
+            self._open_long_horizon()
 
     def _open_long_horizon(self) -> None:
         from chrys.app.tui.screens.long_horizon import LongHorizonScreen
@@ -3083,8 +3088,8 @@ class MainScreen(RightClickScreenCopyMixin, Screen):
     def _on_picker_screen_change(self, _screen: Screen) -> None:
         self._workspace_picker.screen_changed()
 
-    async def _wait_after_workspace_edit(self) -> bool:
-        """Let a successful rebuild's final frame clear before preparing the picker again."""
+    async def _wait_for_agent_load_dismissal(self) -> bool:
+        """Let a successful build's final frame clear before opening another screen."""
         from chrys.app.tui.screens.dialogs.agent_load import AgentLoadDialog
 
         if not self._view_adapter.is_attached:

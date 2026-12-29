@@ -28,7 +28,7 @@
 
 下表列出 iCode 的内置斜杠命令。
 
-智能体运行期间，多数命令在 `/` 列表中呈灰色不可用，按 **Enter** 只会提示无法执行。运行期间仍可用的命令为 `/btw`、`/copy`、`/diff`、`/approval`、`/models`、`/agents`、`/runtime`、`/usage`、`/help` 和 `/man`。
+智能体运行期间，多数命令在 `/` 列表中呈灰色不可用，按 **Enter** 只会提示无法执行。此时仍可使用 `/btw`、`/copy`、`/diff`、`/approval`、`/models`、`/agents`、`/runtime`、`/usage`、`/help` 和 `/man`。在 iCode-LH 中，还可以用 `/lh` 查看正在运行的试跑。
 
 表中符号约定：
 
@@ -69,6 +69,7 @@
 | `/usage` | — | 打开 token 用量窗口，查看所有会话的合计、趋势与速度。详见[查看 token 用量和速度](../guides/daily-use/sessions.md#查看-token-用量和速度)。 | — |
 | `/settings [tab]` | — | 打开设置窗口。详见[配置 iCode 设置](../guides/configuration/settings.md#设置窗口)。 | `tab`：直接打开指定标签页，可选 `general`、`models`、`safety`、`sessions`、`tools`、`notifications`；省略时按空格键或 **Enter** 显示列表。 |
 | `/plugins [command] [args]` | — | [查看插件和快捷指令](../guides/extensions/using-plugins.md)。 | 选择**管理扩展**打开 F2。用 `/plugins list --scope user` 查看全局设置。 |
+| `/lh` | — | 重新打开 iCode-LH 启动时显示的[长程任务面板](../guides/running/long-horizon.md)。在对话空闲时可以启动或恢复试跑。 | — |
 | `/workflow` | — | 进入工作流模式并选择工作流。详见[创建和运行工作流](../guides/running/workflows.md)。 | — |
 | `/help` | — | 打开“iCode 用户指南”窗口，也可按 **F8** 或点击底栏 `f8 帮助`。 | — |
 | `/man [command]` | — | 显示内置斜杠命令说明。 | 省略参数：按空格键或 **Enter** 显示命令列表。<br>`command`：命令名或别名，显示该命令的用法、说明、别名和选项。 |

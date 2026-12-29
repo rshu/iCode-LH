@@ -1,6 +1,6 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Start, observe and resume long-horizon trials from chat."""
+"""Start, observe and resume long-horizon trials at launch or from chat."""
 
 from __future__ import annotations
 
@@ -225,7 +225,9 @@ class LongHorizonScreen(BaseDialog[None]):
     def refresh_localization(self) -> None:
         if not self._composed_live:
             return
-        self.query_one("#lh-panel").border_title = Text(self._label(t.TITLE))
+        panel = self.query_one("#lh-panel")
+        panel.border_title = Text(self._label(t.TITLE))
+        panel.border_subtitle = Text(self._label(t.NAVIGATION))
         self._select("recent").prompt = self._label(t.RECENT)
         for name, label in {"prompt": t.PROMPT, **_FIELDS}.items():
             self.query_one(f"#lh-label-{name}", Static).update(Text(self._label(label)))

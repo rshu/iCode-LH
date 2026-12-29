@@ -6,6 +6,9 @@ Use natural language to work with agents that read and edit files, run shell com
 
 iCode runs primarily as a TUI, bringing conversations, progress, and tool call cards into one interface. You can also run it headlessly in scripts, connect it to editors over the Agent Client Protocol (ACP), or open the TUI in a browser.
 
+In **iCode-LH**, a fresh session opens the [long-horizon task panel](../guides/running/long-horizon.md).
+Press **Esc** or choose **Chat** for regular chat. Enter `/lh` to return to the panel.
+
 ## Key features
 
 - **Independent agents and models**: An agent defines how to work, while a model provides reasoning and generation. Switch either one at any time within a session via the interface or a quick command.

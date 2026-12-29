@@ -1,11 +1,20 @@
 # Run long-horizon tasks with icode lh
 
-On macOS or Linux, use `/lh` in chat or `icode lh` in the terminal to
-assign a task to a Worker and an independent Reviewer. An external
-controller manages their turns, checks and retries.
+On a fresh launch, `icode`, `uv run icode` and `icode serve` open the
+long-horizon task panel after startup. Enter a task or open a recent
+trial. The Worker and Reviewer start only after you select **Start** or
+**Resume** and confirm unattended execution.
+
+Press **Esc** or choose **Chat** for regular chat. Enter `/lh` to reopen
+the panel. To start directly in chat, run `icode --chat` in the terminal
+or `icode serve --chat` for the browser. Use `-s` / `--session` to restore
+a saved session. The standalone `icode run` and `icode lh` commands work
+as before.
 
 ## Prepare the controller and model
 
+Long-horizon runs require macOS or Linux and separate access to the
+private controller. Regular chat works without it.
 Use an isolated host such as a VM. If the iCode sandbox is enabled,
 `doctor` and `run` refuse to proceed because the external controller
 cannot enforce those restrictions.
@@ -29,7 +38,7 @@ Keep the checkout clean and detached. The default location is
 after `icode lh doctor` or `icode lh run` to select it for one command.
 
 Run the remaining commands from the iCode-LH source directory. If you need
-to [configure a model](../configuration/models.md), start `uv run icode`
+to [configure a model](../configuration/models.md), start `uv run icode --chat`
 and press **F4**. Replace `my-model` with a saved local model ID or unique
 name. Omit `-m` from `doctor` to check the installation alone.
 
@@ -38,7 +47,7 @@ uv sync --locked
 uv run icode lh doctor -m my-model
 ```
 
-## Start and monitor a trial in chat
+## Start and monitor a trial
 
 > **Both roles bypass approval.** The Worker and Reviewer can run shell
 > commands and write files. Successful delivery can change files directly
@@ -47,10 +56,12 @@ uv run icode lh doctor -m my-model
 > the selected model and the two role profiles. It does not restrict access
 > to the host.
 
-1. Start `uv run icode` and enter `/lh` when chat is idle. Type the requirements
-   in **Task** or enter a UTF-8 file path in **Task file**. Use only one.
-2. Check the project and local model, which default to the current session's
-   selections. The panel generates task and trial IDs and suggests
+1. Start `uv run icode`. In the panel, type the requirements in **Task** or
+   enter a UTF-8 file path in **Task file**. Use only one.
+2. Check the project and local model. The panel uses the current session's
+   defaults. At the terminal, use `icode -m my-model -C /work/project` to
+   set both, or use `--workspace NAME` in place of `-C` to use a workspace's
+   primary folder. The panel generates task and trial IDs and suggests
    `~/icode-lh-runs/<trial>` for output. Add a verification command if needed.
    Leave limits blank to use the controller's defaults.
 3. Select **Start** and confirm unattended execution. The monitor shows

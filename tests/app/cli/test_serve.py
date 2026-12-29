@@ -175,6 +175,15 @@ def test_serve_forwards_the_session_to_every_tui(monkeypatch: pytest.MonkeyPatch
     )
 
 
+def test_serve_forwards_chat_opt_out_to_every_tui(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(serve_cli, "_load_server_class", lambda: FakeServer)
+    monkeypatch.setenv("PYAPP", "/path with spaces/icode")
+    serve_cli.run_command(serve_cli.build_parser().parse_args(["--chat"]))
+    assert FakeServer.instances[-1].command == serve_cli._shell_join(
+        ["/path with spaces/icode", "__tui_subprocess__", "--chat"]
+    )
+
+
 def test_build_tui_command_uses_pyapp_launcher(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PYAPP", "/Applications/Chrys/chrys")
     monkeypatch.setattr(sys, "executable", "/Applications/Chrys/chrys")
@@ -331,15 +340,19 @@ def test_textual_serve_clipboard_bridge_contract() -> None:
     assert "_process_messages" in websocket_source
 
 
+def _serve_args(**overrides: object) -> argparse.Namespace:
+    """Use the parser's TUI launch defaults unless the scenario specifies otherwise."""
+    args = serve_cli.build_parser().parse_args([])
+    vars(args).update(overrides)
+    return args
+
+
 def test_run_command_starts_textual_serve(monkeypatch: pytest.MonkeyPatch) -> None:
     FakeServer.instances.clear()
     monkeypatch.setattr(serve_cli, "_load_server_class", lambda: FakeServer)
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="0.0.0.0",
         port=9000,
         public_url="https://chrys.example",
@@ -368,10 +381,7 @@ def test_run_command_passes_normalized_public_url(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(serve_cli, "_load_server_class", lambda: FakeServer)
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="0.0.0.0",
         port=9000,
         public_url="HTTPS://Chrys.Example/",
@@ -392,10 +402,7 @@ def test_run_command_passes_env_auth_config(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
     monkeypatch.setenv("CHRYS_SERVE_PASSWORD", "secret")
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="localhost",
         port=9000,
         public_url=None,
@@ -420,10 +427,7 @@ def test_run_command_passes_trusted_forwarded_for_auth_config(monkeypatch: pytes
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
     monkeypatch.setenv("CHRYS_SERVE_PASSWORD", "secret")
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="localhost",
         port=9000,
         public_url=None,
@@ -443,10 +447,7 @@ def test_run_command_passes_trusted_forwarded_for_auth_config(monkeypatch: pytes
 def test_resolve_auth_config_rejects_mismatched_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
     prompts = iter(["one", "two"])
     monkeypatch.setattr(serve_cli.getpass, "getpass", lambda _prompt: next(prompts))
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="localhost",
         port=7777,
         public_url=None,
@@ -668,10 +669,7 @@ def test_run_command_warns_for_wildcard_host_without_public_url(
     monkeypatch.setattr(serve_cli, "_load_server_class", lambda: FakeServer)
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host=host,
         port=9000,
         public_url=None,
@@ -700,10 +698,7 @@ def test_run_command_rejects_auth_over_non_loopback_http_by_default(
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
     monkeypatch.setenv("CHRYS_SERVE_PASSWORD", "secret")
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="0.0.0.0",
         port=9000,
         public_url="http://chrys.example",
@@ -730,10 +725,7 @@ def test_run_command_rejects_wildcard_auth_without_public_url(
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
     monkeypatch.setenv("CHRYS_SERVE_PASSWORD", "secret")
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="0.0.0.0",
         port=9000,
         public_url=None,
@@ -760,10 +752,7 @@ def test_run_command_rejects_wildcard_auth_without_explicit_https_public_url_on_
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
     monkeypatch.setenv("CHRYS_SERVE_PASSWORD", "secret")
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="0.0.0.0",
         port=443,
         public_url=None,
@@ -790,10 +779,7 @@ def test_run_command_rejects_wildcard_auth_with_http_loopback_public_url(
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
     monkeypatch.setenv("CHRYS_SERVE_PASSWORD", "secret")
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="0.0.0.0",
         port=9000,
         public_url="http://localhost:9000",
@@ -821,10 +807,7 @@ def test_run_command_rejects_auth_with_malformed_public_url(
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
     monkeypatch.setenv("CHRYS_SERVE_PASSWORD", "secret")
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="0.0.0.0",
         port=9000,
         public_url=public_url,
@@ -864,10 +847,7 @@ def test_run_command_rejects_malformed_public_url_without_auth(
     FakeServer.instances.clear()
     monkeypatch.setattr(serve_cli, "_load_server_class", lambda: FakeServer)
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="localhost",
         port=7777,
         public_url=public_url,
@@ -890,10 +870,7 @@ def test_run_command_allows_wildcard_auth_with_https_public_url(monkeypatch: pyt
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
     monkeypatch.setenv("CHRYS_SERVE_PASSWORD", "secret")
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="0.0.0.0",
         port=9000,
         public_url="https://chrys.example",
@@ -916,10 +893,7 @@ def test_run_command_allows_auth_on_ipv6_loopback_default_url(monkeypatch: pytes
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
     monkeypatch.setenv("CHRYS_SERVE_PASSWORD", "secret")
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="::1",
         port=9000,
         public_url=None,
@@ -945,10 +919,7 @@ def test_run_command_allows_explicit_insecure_http_auth(
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
     monkeypatch.setenv("CHRYS_SERVE_PASSWORD", "secret")
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="0.0.0.0",
         port=9000,
         public_url="http://chrys.example",
@@ -976,10 +947,7 @@ def test_run_command_warns_for_explicit_insecure_wildcard_auth_with_http_loopbac
     monkeypatch.setattr(serve_cli, "build_tui_command", fixed_tui_command)
     monkeypatch.setenv("CHRYS_SERVE_PASSWORD", "secret")
 
-    args = argparse.Namespace(
-        sandbox=None,
-        sandbox_on_unavailable=None,
-        session=None,
+    args = _serve_args(
         host="0.0.0.0",
         port=9000,
         public_url="http://localhost:9000",

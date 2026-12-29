@@ -1,0 +1,761 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+
+"""Tool event middleware — publishes InvocationToolCallStart/InvocationToolCallResult for each invocation."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, Literal
+from uuid import uuid4
+
+from chrys.foundation.events.types import (
+    InvocationToolCallProgress,
+    InvocationToolCallResult,
+    InvocationToolCallStart,
+    ShellToBackground,
+)
+from chrys.foundation.io.result_content import extract_result_text
+from chrys.foundation.models.invocations import InvocationOrigin
+from chrys.foundation.tool_call_context import resolve_tool_call_context
+from chrys.foundation.tool_kinds import KIND_SHELL, KIND_SUB_AGENT, KIND_WEB_FETCH, KIND_WEB_SEARCH, get_tool_kind
+from chrys.foundation.tool_result_metadata import (
+    HOOK_RESULT_PENDING_KEY,
+    tool_payload_observation,
+    tool_result_metadata_failure_state,
+)
+from chrys.foundation.trajectory.context import bind_tool_operation, reset_tool_operation
+from chrys.foundation.trajectory.event_types import ToolOutcome
+from chrys.foundation.trajectory_timing import build_trajectory_timing, stamp_trajectory_timing
+from chrys.kernel._result_ceiling import preview_result_ceiling
+from chrys.kernel.exceptions import tool_error_result_text
+from chrys.kernel.middleware import FunctionMiddleware, MiddlewareTermination
+from chrys.kernel.tools import SyncToolCancelledAfterCompletion
+from chrys.service.agent_middleware._metadata_keys import (
+    _APPROVAL_MODIFIED_ARGS_KEY,
+    _APPROVAL_REJECTED_KEY,
+    _SHELL_CAPTURE_KEY,
+    _SHORT_ID_LEN,
+)
+from chrys.service.agent_middleware.events.delegation import DelegationTool, ResultReview
+from chrys.service.agent_middleware.events.hook_dispatch import (
+    AfterToolCall,
+    apply_before_tool_hooks,
+    final_tool_args,
+    get_call_id,
+    get_provider_call_id,
+    get_tool_invocation_order,
+    is_mutable_tool_args,
+    result_hooks_installed,
+    set_call_id,
+    set_tool_invocation_order,
+    tool_may_have_run,
+)
+from chrys.service.agent_middleware.events.intermediate_text import ResponseBatchCounter
+from chrys.service.agent_middleware.events.rejection_metadata import rejection_source
+from chrys.service.agent_middleware.events.tool_error_text import tool_card_error_text
+from chrys.service.agent_middleware.events.tool_settlement import (
+    abort_unexecuted_mutations,
+    review_tool_result,
+    settle_tool_mutations,
+)
+from chrys.service.mutations.pipeline import (
+    abort_mutation_tracking,
+    mutation_lock,
+    observe_file_writes,
+    prepare_mutation_tracking,
+    settle_cancelled_tool,
+)
+from chrys.service.tools.builtins.web.progress import web_progress_callback
+from chrys.service.tools.result_metadata import process_effects_completed, tool_result_metadata
+from chrys.service.tools.spill import close_deferred_spills, open_deferred_spills
+from chrys.service.trajectory.preparation import (
+    PreparationOutcome,
+    PreparationScope,
+    PreparationTrace,
+    preparation_lock,
+)
+from chrys.service.trajectory.tools import ToolOperationTrace, tool_operation_id, tool_outcome
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable
+
+    from chrys.foundation.events.bus import EventBus
+    from chrys.kernel.middleware import FunctionInvocationContext
+    from chrys.service.agent_middleware.events.extension_hooks import ExtensionToolHooks
+    from chrys.service.hooks.manager import HookManager
+    from chrys.service.mutations.coordination import MutationCoordinator
+    from chrys.service.mutations.tracker import MutationTracker
+
+
+ToolResultOutcome = Literal["succeeded", "failed", "interrupted", "blocked", "user_rejected"]
+"""How one settled tool call ended, as execution observers see it.
+
+``blocked`` covers hook, sandbox and unanswered or invalidated approvals;
+``user_rejected`` is reserved for an explicit user approval refusal.
+"""
+ToolResultObserver = Callable[[str, Mapping[str, Any], ToolResultOutcome], None]
+"""Receives a tool call's name, final arguments and settled outcome after it ran."""
+
+
+@dataclass(frozen=True, slots=True)
+class ToolBatchRecord:
+    """Batch attribution for one dispatched tool invocation, recorded PRE-execution.
+
+    ``provider_call_id`` + ``tool_name`` are the ONLY matching keys for
+    ``persist_batch_ids`` — the persisted ``function_call.call_id`` is the
+    raw provider id, so identity matching works across interruption and
+    mid-pass compression where positional pairing misattributes.
+    ``tool_order`` (a per-run ordinal) and ``batch_id`` context ride along
+    for diagnostics/assignment; ``tool_order`` is never a match key.
+    """
+
+    provider_call_id: str
+    tool_name: str
+    tool_order: int
+    batch_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class ToolEventRetrySnapshot:
+    """Append-only tool-event state that must survive an outer retry.
+
+    Result metadata needs no snapshot slot: it rides each invocation's
+    context into the result Content at construction, so a rolled-back
+    attempt's metadata leaves with its messages.
+    """
+
+    batch_records: tuple[ToolBatchRecord, ...]
+    invocation_order: int
+
+
+class ToolEventMiddleware(FunctionMiddleware):
+    """Publishes InvocationToolCallStart and InvocationToolCallResult events for each tool invocation.
+
+    Wraps each function call in the agent's tool loop, firing events before
+    and after execution. This lets the frontend display real-time tool activity.
+
+    When a ``ResponseBatchCounter`` is attached, each call is recorded under
+    the batch of the response that made it.
+    """
+
+    def __init__(
+        self,
+        event_bus: EventBus,
+        session_id: str | None = None,
+        batch_counter: ResponseBatchCounter | None = None,
+        mutation_tracker: MutationTracker | None = None,
+        hook_manager: HookManager | None = None,
+        profile_name: str = "",
+        workspace_cwd: str = "",
+        serialize_implicit_windows: bool = False,
+        mutation_coordinator: MutationCoordinator | None = None,
+        on_start_published: Callable[[str], Awaitable[None]] | None = None,
+        tool_result_ceiling_tokens: int | None = None,
+        *,
+        origin: InvocationOrigin,
+        extension_hooks: ExtensionToolHooks | None = None,
+        tool_result_observer: ToolResultObserver | None = None,
+    ) -> None:
+        self._origin = origin
+        self._extension_hooks = extension_hooks
+        self._bus = event_bus
+        self._session_id = session_id
+        self._batch_counter = batch_counter
+        self._mutation_tracker = mutation_tracker
+        self._mutation_coordinator = mutation_coordinator
+        self._hook_manager = hook_manager
+        self._profile_name = profile_name
+        self._workspace_cwd = workspace_cwd
+        self._serialize_implicit_windows = serialize_implicit_windows
+        self._on_start_published = on_start_published
+        self._tool_result_ceiling_tokens = tool_result_ceiling_tokens
+        self._tool_result_observer = tool_result_observer
+        self._tool_batch_records: list[ToolBatchRecord] = []
+        self._tool_invocation_order = 0
+
+    def bind_origin(self, origin: InvocationOrigin) -> None:
+        """Bind the next pass; each dispatched callback captures its own origin."""
+        self._origin = origin
+
+    async def process(
+        self,
+        context: FunctionInvocationContext,
+        call_next: Callable[[], Awaitable[None]],
+    ) -> None:
+        origin = self._origin
+        # The trace is bound before the first await because the kernel hands
+        # the operation over the moment it dispatches the batch: from here on
+        # nothing else accounts for it, and everything below — before-tool
+        # hooks, the mutation lock — can be cancelled. Binding writes nothing; the start marker is still
+        # written where the call is dispatched.
+        trajectory = ToolOperationTrace.open(context.metadata if isinstance(context.metadata, dict) else {})
+        preamble = (
+            PreparationTrace.open(
+                scope=PreparationScope.TOOL_PREAMBLE,
+                phase="tool_dispatch",
+                parent_operation_id=trajectory.context.innermost_model_operation_id,
+                target_operation_id=trajectory.operation_id,
+                context=trajectory.context,
+            )
+            if trajectory is not None
+            else None
+        )
+        try:
+            if preamble is not None:
+                await preamble.started()
+            await self._process(context, call_next, trajectory, preamble, origin)
+        except Exception:
+            if preamble is not None:
+                preamble.finished_soon(outcome=PreparationOutcome.FAILED)
+            self._abandon_operation(context, trajectory, preamble, ToolOutcome.ERRORED)
+            raise
+        except BaseException:
+            if preamble is not None:
+                preamble.finished_soon(outcome=PreparationOutcome.INTERRUPTED)
+            self._abandon_operation(context, trajectory, preamble, ToolOutcome.INTERRUPTED)
+            raise
+
+    def _abandon_operation(
+        self,
+        context: FunctionInvocationContext,
+        trajectory: ToolOperationTrace | None,
+        preamble: PreparationTrace | None,
+        outcome: str,
+    ) -> None:
+        """Close an operation that never reached its own start marker (a no-op once it has)."""
+        if trajectory is None:
+            return
+        metadata = context.metadata if isinstance(context.metadata, dict) else {}
+        args = context.arguments if is_mutable_tool_args(context.arguments) else {}
+        trajectory.abandoned_soon(
+            tool_name=context.function.name,
+            tool_kind=get_tool_kind(context.function) or "",
+            batch_index=self._batch_counter.batch_id if self._batch_counter is not None else None,
+            invocation_order=get_tool_invocation_order(context),
+            arguments=args,
+            invocation_metadata=metadata,
+            tool_context=resolve_tool_call_context(context.function, args) or None,
+            outcome=outcome,
+            preamble_operation_id=(
+                preamble.operation_id if preamble is not None and preamble.start_committed else None
+            ),
+        )
+
+    async def _process(
+        self,
+        context: FunctionInvocationContext,
+        call_next: Callable[[], Awaitable[None]],
+        trajectory: ToolOperationTrace | None,
+        preamble: PreparationTrace | None,
+        origin: InvocationOrigin,
+    ) -> None:
+        tool_order = get_tool_invocation_order(context)
+        if tool_order is None:
+            tool_order = self._tool_invocation_order
+        self._tool_invocation_order = max(self._tool_invocation_order, tool_order + 1)
+        set_tool_invocation_order(context, tool_order)
+
+        provider_call_id = get_provider_call_id(context)
+        call_id = get_call_id(context) or uuid4().hex[:_SHORT_ID_LEN]
+        tool_name = context.function.name
+        args = context.arguments if is_mutable_tool_args(context.arguments) else {}
+
+        # Record batch attribution for this tool call PRE-execution and
+        # unconditionally — an interrupted, cancelled, or metadata-less call
+        # must not lose its ``_batch_id``.  The batch_id increments once per
+        # tool-calling LLM response.  The engine drains the
+        # records (``drain_batch_records``) to assign ``_batch_id`` to
+        # session messages in post-processing, keyed by
+        # (provider_call_id, tool_name) — never by position.
+        if self._batch_counter is not None:
+            self._tool_batch_records.append(
+                ToolBatchRecord(
+                    provider_call_id=provider_call_id,
+                    tool_name=tool_name,
+                    tool_order=tool_order,
+                    batch_id=self._batch_counter.batch_id,
+                )
+            )
+        # Stash the Chrys call_id in metadata so downstream middleware
+        # (approval, sub-agent correlation) references the same id as the
+        # published InvocationToolCallStart/InvocationToolCallResult events.
+        set_call_id(context, call_id)
+
+        tool_kind = get_tool_kind(context.function) or ""
+        if isinstance(context.function, DelegationTool):
+            context.function.review = ResultReview(
+                self._hook_manager, self._extension_hooks, self._session_id, self._profile_name, self._workspace_cwd
+            )
+            tool_name = context.function.alias
+        blocked = await apply_before_tool_hooks(
+            manager=self._hook_manager,
+            context=context,
+            session_id=self._session_id,
+            profile_name=self._profile_name,
+            tool_name=tool_name,
+            kind=tool_kind,
+            call_id=call_id,
+            args=args,
+            workspace_cwd=self._workspace_cwd,
+            target_operation_id=trajectory.operation_id if trajectory is not None else None,
+            extension_hooks=self._extension_hooks,
+            origin=origin,
+        )
+        args = context.arguments if is_mutable_tool_args(context.arguments) else {}
+
+        async def _blocked_call_next() -> None:
+            return None
+
+        lock = None
+        if blocked:
+            call_next = _blocked_call_next
+        else:
+            lock = mutation_lock(
+                self._mutation_tracker,
+                tool_name,
+                tool_kind,
+                args,
+                workspace_cwd=self._workspace_cwd,
+                serialize_implicit_windows=self._serialize_implicit_windows,
+            )
+        if lock is None:
+            await self._process_tool_call(
+                context, call_next, call_id, provider_call_id, tool_name, args, trajectory, preamble, origin
+            )
+        else:
+            async with preparation_lock(lock, preamble):
+                await self._process_tool_call(
+                    context, call_next, call_id, provider_call_id, tool_name, args, trajectory, preamble, origin
+                )
+
+    async def _process_tool_call(
+        self,
+        context: FunctionInvocationContext,
+        call_next: Callable[[], Awaitable[None]],
+        call_id: str,
+        provider_call_id: str,
+        tool_name: str,
+        args: dict,
+        trajectory: ToolOperationTrace | None,
+        preamble: PreparationTrace | None,
+        origin: InvocationOrigin,
+    ) -> None:
+        """Core tool-call processing: mutation tracking, execution, event publishing."""
+        tool_kind = get_tool_kind(context.function) or ""
+        is_shell = tool_kind == KIND_SHELL
+        is_sub_agent = tool_kind == KIND_SUB_AGENT and not isinstance(context.function, DelegationTool)
+        modified_args = (
+            context.metadata.get(_APPROVAL_MODIFIED_ARGS_KEY) if isinstance(context.metadata, dict) else None
+        )
+        if isinstance(modified_args, dict):
+            args = modified_args
+
+        # Pre-execution mutation tracking
+        _meta = context.metadata if isinstance(context.metadata, dict) else {}
+        pre_rejected = bool(_meta.get(_APPROVAL_REJECTED_KEY))
+        mut_ctx = None
+        if not pre_rejected:
+            mut_ctx = await prepare_mutation_tracking(
+                self._mutation_tracker,
+                tool_name,
+                args,
+                call_id,
+                is_shell,
+                workspace_cwd=self._workspace_cwd,
+                coordinator=self._mutation_coordinator,
+                session_id=self._session_id,
+                tool_operation_id=tool_operation_id(_meta),
+                defer_shell_scan=True,
+                tool_kind=tool_kind,
+            )
+            if mut_ctx.shell_capture is not None:
+                _meta[_SHELL_CAPTURE_KEY] = mut_ctx.shell_capture
+
+        background_token = None
+        move_to_background: Callable[[ShellToBackground], Awaitable[None]] | None = None
+        # Finish the fallible startup awaits before binding per-call ContextVars.
+        try:
+            await self._bus.publish(
+                InvocationToolCallStart(
+                    origin=origin,
+                    tool_name=tool_name,
+                    tool_kind=tool_kind,
+                    args=args,
+                    call_id=call_id,
+                    session_id=self._session_id,
+                )
+            )
+            if self._on_start_published is not None:
+                await self._on_start_published(provider_call_id)
+            if is_shell and origin.kind == "turn":
+                # Only the main agent's commands can be backgrounded from the TUI.
+                from chrys.service.tools.builtins.shell import shell_background_request
+
+                background_request = asyncio.Event()
+
+                async def _move_to_background(_event: ShellToBackground) -> None:
+                    background_request.set()
+
+                move_to_background = _move_to_background
+                await self._bus.subscribe(ShellToBackground, move_to_background)
+                background_token = shell_background_request.set(background_request)
+        except BaseException:
+            if mut_ctx is not None:
+                abort_mutation_tracking(
+                    mut_ctx, self._mutation_coordinator, tracker=self._mutation_tracker, may_have_run=False
+                )
+            raise
+
+        # Propagate parent call_id into the sub-agent's ``_invoke`` via
+        # ContextVar so it can bind invocation_id ↔ parent call_id for the
+        # TUI.  Reset on the way out — parallel sub-agent siblings each get
+        # their own asyncio-task context, so the token would be auto-released
+        # anyway, but explicit reset keeps non-task call sites clean.
+        sub_agent_token = None
+        sub_agent_metadata_token = None
+        sub_agent_metadata = None
+        if is_sub_agent:
+            from chrys.foundation.util.sub_agent_context import (
+                SUB_AGENT_RESULT_COMMIT_CALLBACK_KEY,
+                SubAgentParentResultMetadata,
+                sub_agent_parent_call_id,
+                sub_agent_parent_result_metadata,
+            )
+
+            raw_commit = context.metadata.get(SUB_AGENT_RESULT_COMMIT_CALLBACK_KEY)
+            sub_agent_token = sub_agent_parent_call_id.set(call_id)
+            sub_agent_metadata = SubAgentParentResultMetadata(
+                parent_provider_call_id=provider_call_id,
+                parent_event_call_id=call_id,
+                commit_interrupted_result=raw_commit if callable(raw_commit) else None,
+            )
+            sub_agent_metadata_token = sub_agent_parent_result_metadata.set(sub_agent_metadata)
+
+        web_progress_token = None
+        if tool_kind in {KIND_WEB_SEARCH, KIND_WEB_FETCH}:
+
+            async def _emit_web_progress(lines: list[str]) -> None:
+                await self._bus.publish(
+                    InvocationToolCallProgress(
+                        origin=origin, tool_name=tool_name, call_id=call_id, session_id=self._session_id, lines=lines
+                    )
+                )
+
+            web_progress_token = web_progress_callback.set(_emit_web_progress)
+
+        # Set up progress streaming for shell tools
+        progress_token = None
+        shell_metadata_token = None
+        shell_metadata: dict[str, object] | None = None
+        generic_metadata: dict[str, object] = {}
+        generic_metadata_token = tool_result_metadata.set(generic_metadata)
+        review_result = result_hooks_installed(self._hook_manager, self._extension_hooks)
+        deferred_spills, deferred_spills_token = open_deferred_spills(review=review_result)
+        process_completion = asyncio.Event()
+        process_completion_token = process_effects_completed.set(process_completion)
+        payload_observation: dict[str, object] = {}
+        payload_observation_token = tool_payload_observation.set(payload_observation)
+        if is_shell:
+            from chrys.service.tools.builtins.shell import shell_progress_callback, shell_result_metadata
+
+            bus = self._bus
+            sid = self._session_id
+
+            async def _emit_progress(lines: list[str]) -> None:
+                await bus.publish(
+                    InvocationToolCallProgress(
+                        origin=origin,
+                        tool_name=tool_name,
+                        call_id=call_id,
+                        lines=lines,
+                        session_id=sid,
+                    )
+                )
+
+            progress_token = shell_progress_callback.set(_emit_progress)
+            shell_metadata = {}
+            shell_metadata_token = shell_result_metadata.set(shell_metadata)
+
+        started_at = datetime.now(UTC)
+        start = time.monotonic()
+        error_text = ""
+        errored = False
+        raised_text: str | None = None
+        raised_error_kind: str | None = None
+        terminated = False
+        cancelled = False
+        completed_before_cancel = False
+        tool_operation_token = bind_tool_operation(
+            trajectory.operation_id if trajectory is not None else tool_operation_id(_meta)
+        )
+        try:
+            if preamble is not None:
+                await preamble.finished(outcome=PreparationOutcome.HANDOFF)
+            # Inside the block that closes the operation: the start marker
+            # awaits its write ack, and an interrupt landing there would
+            # otherwise leave the operation open forever. Nothing between the
+            # trace and here awaits, so the marker still precedes the call.
+            if trajectory is not None:
+                await trajectory.started(
+                    tool_name=tool_name,
+                    tool_kind=tool_kind,
+                    batch_index=self._batch_counter.batch_id if self._batch_counter is not None else None,
+                    invocation_order=get_tool_invocation_order(context),
+                    arguments=args,
+                    invocation_metadata=_meta,
+                    # Resolved again after the call for the persisted carriage;
+                    # here it describes the call as dispatched, alongside the
+                    # argument fingerprint of those same arguments.
+                    tool_context=resolve_tool_call_context(context.function, args) or None,
+                    preamble_operation_id=(
+                        preamble.operation_id if preamble is not None and preamble.start_committed else None
+                    ),
+                )
+            # Declared before the tool runs: if cancellation lands before the result
+            # hooks finish, the kernel must not treat the raw output as final.
+            if review_result and isinstance(context.metadata, dict):
+                context.metadata[HOOK_RESULT_PENDING_KEY] = True
+            with observe_file_writes(mut_ctx, self._mutation_tracker, tool_name, call_id):
+                await call_next()
+        except MiddlewareTermination as stop:
+            terminated = True
+            stop.expose_tool_result(context)
+            raise
+        except Exception as exc:
+            errored = True
+            raised_error_kind = type(exc).__name__
+            raised_text = tool_error_result_text(exc)
+            error_text = tool_card_error_text(exc)
+            raise
+        except BaseException as exc:
+            # CancelledError (BaseException) — the agent task was cancelled by
+            # interrupt().  Don't publish InvocationToolCallResult; the TUI's
+            # cancel_running_tools() already marks all running widgets.
+            cancelled = True
+            completed_before_cancel = process_completion.is_set() or isinstance(exc, SyncToolCancelledAfterCompletion)
+            raise
+        finally:
+            reset_tool_operation(tool_operation_token)
+            if web_progress_token is not None:
+                web_progress_callback.reset(web_progress_token)
+            if progress_token is not None:
+                from chrys.service.tools.builtins.shell import shell_progress_callback
+
+                shell_progress_callback.reset(progress_token)
+            if shell_metadata_token is not None:
+                from chrys.service.tools.builtins.shell import shell_result_metadata
+
+                shell_result_metadata.reset(shell_metadata_token)
+            if background_token is not None:
+                from chrys.service.tools.builtins.shell import shell_background_request
+
+                shell_background_request.reset(background_token)
+            if move_to_background is not None:
+                await self._bus.unsubscribe(ShellToBackground, move_to_background)
+            tool_result_metadata.reset(generic_metadata_token)
+            close_deferred_spills(deferred_spills_token)
+            process_effects_completed.reset(process_completion_token)
+            tool_payload_observation.reset(payload_observation_token)
+
+            if sub_agent_token is not None:
+                from chrys.foundation.util.sub_agent_context import sub_agent_parent_call_id
+
+                sub_agent_parent_call_id.reset(sub_agent_token)
+            if sub_agent_metadata_token is not None:
+                from chrys.foundation.util.sub_agent_context import sub_agent_parent_result_metadata
+
+                sub_agent_parent_result_metadata.reset(sub_agent_metadata_token)
+
+            if not isinstance(context.metadata, dict):
+                context.metadata = {}
+            rejected = bool(context.metadata.get(_APPROVAL_REJECTED_KEY, False))
+            finished_at = datetime.now(UTC)
+            elapsed_ms = int((time.monotonic() - start) * 1000)
+            # A rejected call reports no duration to the UI — it never ran —
+            # but the operation was open for the whole approval wait, and
+            # that wait is the only thing that happened inside it.
+            duration_ms = 0 if rejected else elapsed_ms
+            stamp_trajectory_timing(
+                context.metadata,
+                build_trajectory_timing(
+                    started_at=finished_at if rejected else started_at,
+                    finished_at=finished_at,
+                    duration_ms=duration_ms,
+                ),
+                overwrite=True,
+            )
+
+            if cancelled and trajectory is not None:
+                # Queue the interrupted trajectory close without waiting for its ack.
+                # Mutation settlement below has a separate cancellation-safe drain.
+                trajectory.finished_soon(outcome=ToolOutcome.INTERRUPTED, duration_ms=elapsed_ms)
+            if cancelled and mut_ctx is not None:
+                await settle_cancelled_tool(
+                    self._mutation_tracker,
+                    mut_ctx,
+                    call_id,
+                    self._mutation_coordinator,
+                    completed=completed_before_cancel,
+                    may_have_run=tool_may_have_run(context),
+                )
+            if cancelled and self._tool_result_observer is not None:
+                self._tool_result_observer(tool_name, final_tool_args(context, args), "interrupted")
+            if not cancelled:
+                try:
+                    result_text = error_text or extract_result_text(context.result)
+                    invocation_metadata = context.metadata
+                    args = final_tool_args(context, args)
+                    mut_ctx = abort_unexecuted_mutations(
+                        context,
+                        mut_ctx,
+                        rejected=rejected,
+                        terminated=terminated,
+                        tracker=self._mutation_tracker,
+                        coordinator=self._mutation_coordinator,
+                    )
+                    settled_metadata = await settle_tool_mutations(
+                        generic_metadata=generic_metadata,
+                        shell_metadata=shell_metadata,
+                        tracker=self._mutation_tracker,
+                        coordinator=self._mutation_coordinator,
+                        mut_ctx=mut_ctx,
+                        call_id=call_id,
+                        errored=errored,
+                    )
+                    reviewed = await review_tool_result(
+                        call=AfterToolCall(
+                            tool_name=tool_name,
+                            kind=tool_kind,
+                            call_id=call_id,
+                            args=args,
+                            result_text=result_text,
+                            duration_ms=duration_ms,
+                            errored=errored,
+                            rejected=rejected,
+                            terminated=terminated,
+                            raised_text=raised_text,
+                            raised_error_kind=raised_error_kind,
+                            target_operation_id=trajectory.operation_id if trajectory is not None else None,
+                            origin=origin,
+                        ),
+                        context=context,
+                        invocation_metadata=invocation_metadata,
+                        metadata=settled_metadata,
+                        sub_agent_metadata=sub_agent_metadata,
+                        deferred_spills=deferred_spills,
+                        manager=self._hook_manager,
+                        extension_hooks=self._extension_hooks,
+                        session_id=self._session_id,
+                        profile_name=self._profile_name,
+                        workspace_cwd=self._workspace_cwd,
+                    )
+                    if self._tool_result_observer is not None:
+                        self._tool_result_observer(
+                            tool_name,
+                            args,
+                            _tool_result_outcome(
+                                errored=errored,
+                                terminated=terminated,
+                                rejected=rejected,
+                                rejection_source_text=rejection_source(invocation_metadata) if rejected else "",
+                                result_metadata=reviewed.metadata,
+                            ),
+                        )
+                    await self._bus.publish(
+                        InvocationToolCallResult(
+                            origin=origin,
+                            tool_name=tool_name,
+                            call_id=call_id,
+                            result=reviewed.card_text,
+                            image_contents=reviewed.images,
+                            duration_ms=duration_ms,
+                            session_id=self._session_id,
+                            metadata=reviewed.metadata,
+                        )
+                    )
+                    if trajectory is not None:
+                        # The kernel's ceiling bounds the result after this
+                        # middleware returns — including whatever the hooks
+                        # just appended — so measure what it will leave, or
+                        # the record describes text the model never saw. The
+                        # same call is what tells the observation it was cut.
+                        await trajectory.payload_observed(
+                            result_text=preview_result_ceiling(
+                                reviewed.model_text,
+                                self._tool_result_ceiling_tokens,
+                                observation=payload_observation,
+                            ),
+                            image_count=len(reviewed.images),
+                            observation=payload_observation,
+                        )
+                        await trajectory.finished(
+                            outcome=tool_outcome(
+                                cancelled=terminated,
+                                rejected=rejected,
+                                errored=errored,
+                                result_metadata=reviewed.metadata,
+                            ),
+                            duration_ms=elapsed_ms,
+                            result_metadata=reviewed.metadata,
+                            error_kind=raised_error_kind,
+                        )
+                except BaseException:
+                    # Interrupted while closing out a call that already ran:
+                    # the operation is open, and only this path can close it.
+                    if trajectory is not None:
+                        trajectory.finished_soon(outcome=ToolOutcome.INTERRUPTED, duration_ms=elapsed_ms)
+                    raise
+
+    def drain_batch_records(self) -> list[ToolBatchRecord]:
+        """Return and clear batch records (one per tool invocation, in dispatch order)."""
+        records = list(self._tool_batch_records)
+        self._tool_batch_records.clear()
+        return records
+
+    def snapshot_retry_state(self) -> ToolEventRetrySnapshot:
+        """Capture records that predate the retrying Agent.run."""
+        return ToolEventRetrySnapshot(
+            batch_records=tuple(self._tool_batch_records),
+            invocation_order=self._tool_invocation_order,
+        )
+
+    def restore_retry_state(self, snapshot: ToolEventRetrySnapshot) -> None:
+        """Drop failed-attempt records while preserving the completed baseline."""
+        self._tool_batch_records = list(snapshot.batch_records)
+        self._tool_invocation_order = snapshot.invocation_order
+
+    def clear_batch_records(self) -> None:
+        """Clear recorded batch records (called on history rollback).
+
+        A stale record surviving rollback carries a provider id that can
+        collide with the retried attempt's calls (sequential providers
+        reuse call_0-style ids per response) and would stamp wrong
+        ``_batch_id``s after the retry.
+        """
+        self._tool_batch_records.clear()
+
+    def reset_invocation_order(self) -> None:
+        """Reset the per-run tool invocation order counter."""
+        self._tool_invocation_order = 0
+
+
+def _tool_result_outcome(
+    *,
+    errored: bool,
+    terminated: bool,
+    rejected: bool,
+    rejection_source_text: str,
+    result_metadata: Mapping[str, Any],
+) -> ToolResultOutcome:
+    """Classify a settled tool call for execution observers."""
+    if terminated:
+        return "interrupted"
+    if rejected:
+        return "user_rejected" if rejection_source_text == "user" else "blocked"
+    if errored or tool_result_metadata_failure_state(result_metadata) is True:
+        return "failed"
+    return "succeeded"

@@ -1,0 +1,871 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+
+"""Sub-agent event middleware — publishes InvocationToolCallStart/InvocationToolCallResult events."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import time
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+from chrys.foundation.events.types import (
+    InvocationProgress,
+    InvocationToolCallArgsUpdated,
+    InvocationToolCallProgress,
+    InvocationToolCallResult,
+    InvocationToolCallStart,
+    InvocationToolCallStatusUpdated,
+)
+from chrys.foundation.hosted_tools import HOSTED_TOOL_DEFAULT_KIND_BY_FAMILY, HostedToolStatus
+from chrys.foundation.io.result_content import extract_result_text
+from chrys.foundation.tool_call_context import resolve_tool_call_context
+from chrys.foundation.tool_kinds import KIND_SHELL, KIND_SUB_AGENT, get_tool_kind
+from chrys.foundation.tool_result_metadata import (
+    HOOK_RESULT_PENDING_KEY,
+    tool_payload_observation,
+)
+from chrys.foundation.trajectory.context import bind_tool_operation, reset_tool_operation
+from chrys.foundation.trajectory.event_types import ToolOutcome
+from chrys.foundation.trajectory_timing import build_trajectory_timing, stamp_trajectory_timing
+from chrys.foundation.util.sub_agent_context import (
+    SUB_AGENT_RESULT_COMMIT_CALLBACK_KEY,
+    SubAgentParentResultMetadata,
+    sub_agent_parent_call_id,
+    sub_agent_parent_result_metadata,
+)
+from chrys.kernel._result_ceiling import preview_result_ceiling
+from chrys.kernel.exceptions import tool_error_result_text
+from chrys.kernel.middleware import FunctionMiddleware, MiddlewareTermination
+from chrys.kernel.tools import SyncToolCancelledAfterCompletion
+from chrys.service.agent_middleware._metadata_keys import (
+    _APPROVAL_REJECTED_KEY,
+    _SHELL_CAPTURE_KEY,
+    _SHORT_ID_LEN,
+)
+from chrys.service.agent_middleware.events.delegation import DelegationTool, ResultReview
+from chrys.service.agent_middleware.events.hook_dispatch import (
+    AfterToolCall,
+    apply_before_tool_hooks,
+    final_tool_args,
+    get_call_id,
+    get_provider_call_id,
+    get_tool_invocation_order,
+    is_mutable_tool_args,
+    result_hooks_installed,
+    set_call_id,
+    set_tool_invocation_order,
+    tool_may_have_run,
+)
+from chrys.service.agent_middleware.events.hosted_tools import (
+    FinalTextOp,
+    HostedPresentationBridge,
+    HostedToolArgsOp,
+    HostedToolProgressOp,
+    HostedToolResultOp,
+    HostedToolStartOp,
+    HostedToolStatusOp,
+    PresentationSinkOperation,
+    next_hosted_run_generation,
+)
+from chrys.service.agent_middleware.events.tool_error_text import tool_card_error_text
+from chrys.service.agent_middleware.events.tool_settlement import (
+    abort_unexecuted_mutations,
+    review_tool_result,
+    settle_tool_mutations,
+)
+from chrys.service.mutations.pipeline import (
+    abort_mutation_tracking,
+    mutation_lock,
+    observe_file_writes,
+    prepare_mutation_tracking,
+    settle_cancelled_tool,
+)
+from chrys.service.tools.result_metadata import process_effects_completed, tool_result_metadata
+from chrys.service.tools.spill import close_deferred_spills, open_deferred_spills
+from chrys.service.trajectory.preparation import (
+    PreparationOutcome,
+    PreparationScope,
+    PreparationTrace,
+    preparation_lock,
+)
+from chrys.service.trajectory.tools import ToolOperationTrace, tool_operation_id, tool_outcome
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Sequence
+
+    from chrys.foundation.events.bus import EventBus
+    from chrys.foundation.models.invocations import ContentStatus, InvocationOrigin
+    from chrys.kernel import Content, Message
+    from chrys.kernel.middleware import FunctionInvocationContext
+    from chrys.service.agent_middleware.events.extension_hooks import ExtensionToolHooks
+    from chrys.service.hooks.manager import HookManager
+    from chrys.service.mutations.coordination import MutationCoordinator
+    from chrys.service.mutations.tracker import MutationTracker
+    from chrys.service.session.sub_agent_logs import SubAgentLogStats
+
+
+class SubAgentStatsMiddleware(FunctionMiddleware):
+    """Record sub-agent inner tool completions without publishing events."""
+
+    def __init__(self, stats: SubAgentLogStats) -> None:
+        self._stats = stats
+
+    async def process(
+        self,
+        context: FunctionInvocationContext,
+        call_next: Callable[[], Awaitable[None]],
+    ) -> None:
+        cancelled = False
+        try:
+            await call_next()
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        finally:
+            if not cancelled:
+                self._stats.record_tool_call()
+
+
+class SubAgentEventMiddleware(FunctionMiddleware):
+    """Publishes InvocationToolCallStart/InvocationToolCallResult events for sub-agent tool invocations.
+
+    Lightweight variant of ToolEventMiddleware for sub-agents. Created fresh per ``_invoke()``
+    call with a unique ``invocation_id``, then passed as per-run middleware to
+    ``agent.run()``.
+
+    Tracks cumulative tool call count and publishes ``InvocationProgress``
+    after each tool result so the TUI can display live stats.
+
+    When a ``mutation_tracker`` is provided, records file mutations (write_file,
+    edit_file) and shell command changes so that ``/diff`` picks up sub-agent
+    modifications.
+    """
+
+    def __init__(
+        self,
+        event_bus: EventBus,
+        agent_name: str,
+        invocation_id: str,
+        mutation_tracker: MutationTracker | None = None,
+        hook_manager: HookManager | None = None,
+        profile_name: str = "",
+        session_id: str | None = None,
+        workspace_cwd: str = "",
+        serialize_implicit_windows: bool = False,
+        stats: SubAgentLogStats | None = None,
+        mutation_coordinator: MutationCoordinator | None = None,
+        tool_result_ceiling_tokens: int | None = None,
+        *,
+        origin: InvocationOrigin,
+        parent_call_id: str = "",
+        extension_hooks: ExtensionToolHooks | None = None,
+    ) -> None:
+        self._bus = event_bus
+        self._origin = origin
+        self._parent_call_id = parent_call_id
+        self._extension_hooks = extension_hooks
+        self._agent_name = agent_name
+        self._invocation_id = invocation_id
+        self._mutation_tracker = mutation_tracker
+        self._mutation_coordinator = mutation_coordinator
+        self._hook_manager = hook_manager
+        self._profile_name = profile_name
+        self._session_id = session_id
+        self._workspace_cwd = workspace_cwd
+        self._serialize_implicit_windows = serialize_implicit_windows
+        self._stats = stats
+        self._tool_result_ceiling_tokens = tool_result_ceiling_tokens
+        self._tool_call_count = 0
+        self._tool_invocation_order = 0
+        self._total_tokens = 0
+        self._total_usage_tokens = 0
+        self._progress_tasks: set[asyncio.Task[None]] = set()
+        self._progress_publish_tail: asyncio.Task[None] | None = None
+        self._hosted_run_generation = 0
+        self._hosted_bridge: HostedPresentationBridge | None = None
+        self._end_text_segment: Callable[[ContentStatus], Awaitable[None]] | None = None
+
+    def bind_origin(self, origin: InvocationOrigin) -> None:
+        """Bind the next pass; each tool call and hosted bridge keeps the origin it started under."""
+        self._origin = origin
+
+    def rebind_activation(
+        self,
+        *,
+        origin: InvocationOrigin,
+        invocation_id: str,
+        stats: SubAgentLogStats,
+    ) -> None:
+        """Rebind this middleware to a fresh workflow activation sharing a persistent loop session."""
+        self._origin = origin
+        self._invocation_id = invocation_id
+        self._stats = stats
+        self._tool_call_count = stats.tool_call_count
+        self._tool_invocation_order = 0
+        self._total_tokens = stats.total_tokens
+        self._total_usage_tokens = stats.total_usage_tokens
+
+    def bind_text_segments(self, end_segment: Callable[[ContentStatus], Awaitable[None]]) -> None:
+        """Bind how the next pass ends its open text segment, which a hosted call's start ends first."""
+        self._end_text_segment = end_segment
+
+    def begin_hosted_pass(self) -> HostedPresentationBridge:
+        """Create the presentation bridge owned by the next controller pass."""
+        self._hosted_run_generation = next_hosted_run_generation()
+        origin = self._origin
+        bridge = HostedPresentationBridge(
+            lambda operation: self._publish_hosted_operation(operation, origin, bridge),
+            run_generation=self._hosted_run_generation,
+        )
+        self._hosted_bridge = bridge
+        return bridge
+
+    async def hosted_text_shown(self, content: Content | None) -> None:
+        """The pass showed landed text: the hosted work its response ran after that text follows."""
+        if self._hosted_bridge is not None:
+            await self._hosted_bridge.text_shown(content)
+
+    async def reconcile_hosted_response(self, messages: Sequence[Message]) -> None:
+        """Reconcile the accepted full-pass transcript through the current bridge.
+
+        The controller calls this once after the pass completes, so no more
+        tool starts can arrive: barriers for calls that never entered the
+        tool pipeline (unknown tool, pre-pipeline argument rejection) must
+        be released here or the hosted events behind them stay buffered
+        forever.
+        """
+        if self._hosted_bridge is not None:
+            await self._hosted_bridge.reconcile_accepted(messages, final=True)
+
+    async def reject_hosted_attempt(
+        self,
+        reason: str,
+        *,
+        status: str = HostedToolStatus.INTERRUPTED,
+    ) -> None:
+        """Terminalize running hosted cards at a controller boundary."""
+        if self._hosted_bridge is not None:
+            await self._hosted_bridge.attempt_rejected(reason, status=status)
+
+    @staticmethod
+    def _artifact_descriptors(operation: HostedToolResultOp) -> list[dict[str, Any]]:
+        descriptors: list[dict[str, Any]] = []
+        for artifact in operation.view.artifacts:
+            # "path" must stay a real URI: consumers turn it into links, and a
+            # bare hosted filename (OpenAI hosted_file) is not addressable.
+            descriptor: dict[str, Any] = {
+                "id": artifact.file_id or artifact.vector_store_id or artifact.id or "",
+                "name": artifact.name or "",
+                "path": artifact.uri or "",
+                "mime": artifact.media_type or "",
+            }
+            size = artifact.additional_properties.get("size")
+            if isinstance(size, int) and not isinstance(size, bool):
+                descriptor["size"] = size
+            descriptors.append({key: value for key, value in descriptor.items() if value != ""})
+        return descriptors
+
+    async def _publish_hosted_operation(
+        self, operation: PresentationSinkOperation, origin: InvocationOrigin, bridge: HostedPresentationBridge
+    ) -> None:
+        """Map one hosted presentation operation to sub-agent events."""
+        if isinstance(operation, FinalTextOp):
+            return
+        view = operation.view
+        common: dict[str, Any] = {
+            "agent_name": self._agent_name,
+            "tool_name": view.tool_name,
+            "call_id": operation.presentation_id,
+            "provider_hosted": True,
+            "hosted_family": view.family,
+            "provider": view.provider,
+            "session_id": self._session_id,
+        }
+        if isinstance(operation, HostedToolStartOp):
+            # The call is seen while the update holding it passes on its way to the pass's text, so the text
+            # before it ends here: its segment closes before the card starts, as it does before a local call's.
+            # A card shown as its response fails or is given up follows text that never completed.
+            if self._end_text_segment is not None:
+                await self._end_text_segment("failed" if bridge.shows_failed_attempt else "completed")
+            await self._bus.publish(
+                InvocationToolCallStart(
+                    origin=origin,
+                    **common,
+                    tool_kind=HOSTED_TOOL_DEFAULT_KIND_BY_FAMILY.get(view.family, ""),
+                    args=view.arguments,
+                    provider_item_type=view.provider_item_type,
+                    provider_call_id=view.provider_call_id,
+                    provider_status=view.provider_status,
+                )
+            )
+            # A hosted call never passes this middleware's ``process``, which counts the local ones.
+            self._count_tool_call()
+            await self._publish_progress()
+        elif isinstance(operation, HostedToolArgsOp):
+            await self._bus.publish(
+                InvocationToolCallArgsUpdated(
+                    origin=origin,
+                    **common,
+                    tool_kind=HOSTED_TOOL_DEFAULT_KIND_BY_FAMILY.get(view.family, ""),
+                    args=view.arguments,
+                    provider_item_type=view.provider_item_type,
+                    provider_call_id=view.provider_call_id,
+                    provider_status=view.provider_status,
+                )
+            )
+        elif isinstance(operation, HostedToolProgressOp):
+            await self._bus.publish(
+                InvocationToolCallProgress(
+                    origin=origin,
+                    **common,
+                    lines=view.result_text.splitlines(),
+                    image_contents=view.image_contents,
+                    snapshot_metadata=view.metadata,
+                    provider_item_type=view.provider_item_type,
+                    provider_call_id=view.provider_call_id,
+                    provider_status=view.provider_status,
+                )
+            )
+        elif isinstance(operation, HostedToolStatusOp):
+            metadata = dict(view.metadata)
+            if view.result_text:
+                metadata["result_text"] = view.result_text
+            if view.provider_item_type:
+                metadata["provider_item_type"] = view.provider_item_type
+            if view.provider_call_id:
+                metadata["provider_call_id"] = view.provider_call_id
+            await self._bus.publish(
+                InvocationToolCallStatusUpdated(
+                    origin=origin,
+                    **common,
+                    status=view.status,
+                    provider_status=view.provider_status,
+                    metadata=metadata,
+                )
+            )
+        elif isinstance(operation, HostedToolResultOp):
+            await self._bus.publish(
+                InvocationToolCallResult(
+                    origin=origin,
+                    **common,
+                    result=view.result_text,
+                    image_contents=view.image_contents,
+                    metadata=view.metadata,
+                    artifacts=self._artifact_descriptors(operation),
+                    provider_item_type=view.provider_item_type,
+                    provider_call_id=view.provider_call_id,
+                    provider_status=view.provider_status,
+                )
+            )
+
+    def _count_tool_call(self) -> None:
+        """Count one tool call, local or hosted, alike in the live progress and the totals the run keeps.
+
+        A frontend shows the live count while the run lasts and the kept one
+        once it is reopened, so the two must count the same calls.
+        """
+        if self._stats is not None:
+            self._stats.record_tool_call()
+        self._tool_call_count += 1
+
+    def record_usage(self, total_tokens: int, total_usage_tokens: int) -> None:
+        """Record sub-agent usage and publish progress from the usage callback."""
+        if self._stats is not None:
+            self._stats.record_usage(total_tokens, total_usage_tokens)
+        self._total_tokens = total_tokens
+        self._total_usage_tokens = total_usage_tokens
+        # ``record_usage`` is sync (called from ``UsageTrackingMiddleware.
+        # _fire_callback``).  Skip the publish when there's no running loop —
+        # callers driving this from a non-async context (test fixture, future
+        # threadpool result hook) should not crash; the cumulative state has
+        # already been recorded on ``self``.
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._schedule_progress_publish()
+
+    def _schedule_progress_publish(self) -> None:
+        """Schedule a InvocationProgress publish chained behind the previous one.
+
+        Chaining matches the parent ``_track_usage_publish`` pattern in
+        ``chrys.service.usage`` — without it, two close-together publishes can be
+        delivered out of order under a slow subscriber, regressing the displayed
+        token/tool-call counters.  Tasks read ``self._*`` live, so a stale
+        ``tool_call_count`` snapshot can never undo a fresher one.
+        """
+        previous = self._progress_publish_tail
+
+        async def _publish_after_previous() -> None:
+            if previous is not None:
+                await asyncio.gather(previous, return_exceptions=True)
+            await self._publish_progress()
+
+        task = asyncio.create_task(_publish_after_previous())
+        self._progress_publish_tail = task
+        self._progress_tasks.add(task)
+        task.add_done_callback(self._progress_tasks.discard)
+        task.add_done_callback(self._maybe_clear_tail)
+        task.add_done_callback(_observe_task_exception)
+
+    def _maybe_clear_tail(self, task: asyncio.Task[None]) -> None:
+        if self._progress_publish_tail is task:
+            self._progress_publish_tail = None
+
+    async def flush_progress(self) -> None:
+        """Wait for any usage-triggered progress publishes to finish.
+
+        Loops until no tasks remain — a ``record_usage`` that fires while the
+        gather is suspended (e.g. a late streaming finalization) adds a task
+        to ``_progress_tasks`` that a single snapshot would miss.
+        """
+        while self._progress_tasks:
+            tasks = tuple(self._progress_tasks)
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self._progress_tasks.difference_update(tasks)
+
+    async def _publish_progress(self) -> None:
+        await self._bus.publish(
+            InvocationProgress(
+                origin=self._origin,
+                parent_call_id=self._parent_call_id,
+                agent_name=self._agent_name,
+                tool_call_count=self._tool_call_count,
+                total_tokens=self._total_tokens,
+                total_usage_tokens=self._total_usage_tokens,
+                session_id=self._session_id,
+            )
+        )
+
+    async def process(
+        self,
+        context: FunctionInvocationContext,
+        call_next: Callable[[], Awaitable[None]],
+    ) -> None:
+        # Bound before the first await, for the reason spelled out in
+        # ``ToolEventMiddleware.process``: the kernel hands the operation over
+        # at dispatch, and everything below can be cancelled before the start
+        # marker is written.
+        trajectory = ToolOperationTrace.open(context.metadata if isinstance(context.metadata, dict) else {})
+        preamble = (
+            PreparationTrace.open(
+                scope=PreparationScope.TOOL_PREAMBLE,
+                phase="tool_dispatch",
+                parent_operation_id=trajectory.context.innermost_model_operation_id,
+                target_operation_id=trajectory.operation_id,
+                context=trajectory.context,
+            )
+            if trajectory is not None
+            else None
+        )
+        origin = self._origin
+        try:
+            if preamble is not None:
+                await preamble.started()
+            await self._process(context, call_next, trajectory, preamble, origin)
+        except Exception:
+            if preamble is not None:
+                preamble.finished_soon(outcome=PreparationOutcome.FAILED)
+            self._abandon_operation(context, trajectory, preamble, ToolOutcome.ERRORED)
+            raise
+        except BaseException:
+            if preamble is not None:
+                preamble.finished_soon(outcome=PreparationOutcome.INTERRUPTED)
+            self._abandon_operation(context, trajectory, preamble, ToolOutcome.INTERRUPTED)
+            raise
+
+    def _abandon_operation(
+        self,
+        context: FunctionInvocationContext,
+        trajectory: ToolOperationTrace | None,
+        preamble: PreparationTrace | None,
+        outcome: str,
+    ) -> None:
+        """Close an operation that never reached its own start marker (a no-op once it has)."""
+        if trajectory is None:
+            return
+        metadata = context.metadata if isinstance(context.metadata, dict) else {}
+        args = context.arguments if is_mutable_tool_args(context.arguments) else {}
+        trajectory.abandoned_soon(
+            tool_name=context.function.name,
+            tool_kind=get_tool_kind(context.function) or "",
+            batch_index=None,
+            invocation_order=get_tool_invocation_order(context),
+            arguments=args,
+            invocation_metadata=metadata,
+            tool_context=resolve_tool_call_context(context.function, args) or None,
+            outcome=outcome,
+            preamble_operation_id=(
+                preamble.operation_id if preamble is not None and preamble.start_committed else None
+            ),
+        )
+
+    async def _process(
+        self,
+        context: FunctionInvocationContext,
+        call_next: Callable[[], Awaitable[None]],
+        trajectory: ToolOperationTrace | None,
+        preamble: PreparationTrace | None,
+        origin: InvocationOrigin,
+    ) -> None:
+        tool_order = get_tool_invocation_order(context)
+        if tool_order is None:
+            tool_order = self._tool_invocation_order
+        self._tool_invocation_order = max(self._tool_invocation_order, tool_order + 1)
+        set_tool_invocation_order(context, tool_order)
+
+        provider_call_id = get_provider_call_id(context)
+        call_id = get_call_id(context) or uuid4().hex[:_SHORT_ID_LEN]
+        tool_name = context.function.name
+        args = context.arguments if is_mutable_tool_args(context.arguments) else {}
+        # Stash the Chrys call_id in metadata so downstream middleware
+        # references the same id as the published
+        # InvocationToolCallStart/InvocationToolCallResult events.
+        set_call_id(context, call_id)
+
+        tool_kind = get_tool_kind(context.function) or ""
+        if isinstance(context.function, DelegationTool):
+            context.function.review = ResultReview(
+                self._hook_manager, self._extension_hooks, self._session_id, self._profile_name, self._workspace_cwd
+            )
+            tool_name = context.function.alias
+        blocked = await apply_before_tool_hooks(
+            manager=self._hook_manager,
+            context=context,
+            session_id=self._session_id,
+            profile_name=self._profile_name,
+            tool_name=tool_name,
+            kind=tool_kind,
+            call_id=call_id,
+            args=args,
+            workspace_cwd=self._workspace_cwd,
+            target_operation_id=trajectory.operation_id if trajectory is not None else None,
+            origin=origin,
+            extension_hooks=self._extension_hooks,
+        )
+        args = context.arguments if is_mutable_tool_args(context.arguments) else {}
+
+        async def _blocked_call_next() -> None:
+            return None
+
+        lock = None
+        if blocked:
+            call_next = _blocked_call_next
+        else:
+            lock = mutation_lock(
+                self._mutation_tracker,
+                tool_name,
+                tool_kind,
+                args,
+                workspace_cwd=self._workspace_cwd,
+                serialize_implicit_windows=self._serialize_implicit_windows,
+            )
+        if lock is None:
+            await self._process_tool_call(
+                context, call_next, call_id, provider_call_id, tool_name, args, trajectory, preamble, origin
+            )
+        else:
+            async with preparation_lock(lock, preamble):
+                await self._process_tool_call(
+                    context, call_next, call_id, provider_call_id, tool_name, args, trajectory, preamble, origin
+                )
+
+    async def _process_tool_call(
+        self,
+        context: FunctionInvocationContext,
+        call_next: Callable[[], Awaitable[None]],
+        call_id: str,
+        provider_call_id: str,
+        tool_name: str,
+        args: dict,
+        trajectory: ToolOperationTrace | None,
+        preamble: PreparationTrace | None,
+        origin: InvocationOrigin,
+    ) -> None:
+        """Core tool-call processing for sub-agents."""
+        tool_kind = get_tool_kind(context.function) or ""
+        is_shell = tool_kind == KIND_SHELL
+        is_sub_agent = tool_kind == KIND_SUB_AGENT and not isinstance(context.function, DelegationTool)
+
+        # Pre-execution mutation tracking
+        _meta = context.metadata if isinstance(context.metadata, dict) else {}
+        pre_rejected = bool(_meta.get(_APPROVAL_REJECTED_KEY))
+        mut_ctx = None
+        if not pre_rejected:
+            mut_ctx = await prepare_mutation_tracking(
+                self._mutation_tracker,
+                tool_name,
+                args,
+                call_id,
+                is_shell,
+                workspace_cwd=self._workspace_cwd,
+                coordinator=self._mutation_coordinator,
+                session_id=self._session_id,
+                tool_operation_id=tool_operation_id(_meta),
+                defer_shell_scan=True,
+                tool_kind=tool_kind,
+            )
+            if mut_ctx.shell_capture is not None:
+                _meta[_SHELL_CAPTURE_KEY] = mut_ctx.shell_capture
+
+        try:
+            await self._bus.publish(
+                InvocationToolCallStart(
+                    origin=origin,
+                    agent_name=self._agent_name,
+                    tool_name=tool_name,
+                    tool_kind=tool_kind,
+                    args=args,
+                    call_id=call_id,
+                    session_id=self._session_id,
+                )
+            )
+            if self._hosted_bridge is not None:
+                await self._hosted_bridge.local_call_start_published(provider_call_id)
+        except BaseException:
+            if mut_ctx is not None:
+                abort_mutation_tracking(
+                    mut_ctx, self._mutation_coordinator, tracker=self._mutation_tracker, may_have_run=False
+                )
+            raise
+
+        # A delegation from this invocation (a workflow node's, or a nested sub-agent's) binds its
+        # child to this call the same way ToolEventMiddleware binds a chat turn's: the child reads
+        # the parent call ids from these ContextVars and writes its invocation id back for the result.
+        sub_agent_token = None
+        sub_agent_metadata_token = None
+        sub_agent_metadata: SubAgentParentResultMetadata | None = None
+        if is_sub_agent:
+            raw_commit = _meta.get(SUB_AGENT_RESULT_COMMIT_CALLBACK_KEY)
+            sub_agent_token = sub_agent_parent_call_id.set(call_id)
+            sub_agent_metadata = SubAgentParentResultMetadata(
+                parent_provider_call_id=provider_call_id,
+                parent_event_call_id=call_id,
+                commit_interrupted_result=raw_commit if callable(raw_commit) else None,
+            )
+            sub_agent_metadata_token = sub_agent_parent_result_metadata.set(sub_agent_metadata)
+
+        started_at = datetime.now(UTC)
+        start = time.monotonic()
+        error_text = ""
+        errored = False
+        raised_text: str | None = None
+        raised_error_kind: str | None = None
+        terminated = False
+        cancelled = False
+        completed_before_cancel = False
+        shell_metadata_token = None
+        shell_metadata: dict[str, object] | None = None
+        generic_metadata: dict[str, object] = {}
+        generic_metadata_token = tool_result_metadata.set(generic_metadata)
+        review_result = result_hooks_installed(self._hook_manager, self._extension_hooks)
+        deferred_spills, deferred_spills_token = open_deferred_spills(review=review_result)
+        process_completion = asyncio.Event()
+        process_completion_token = process_effects_completed.set(process_completion)
+        payload_observation: dict[str, object] = {}
+        payload_observation_token = tool_payload_observation.set(payload_observation)
+        if is_shell:
+            from chrys.service.tools.builtins.shell import shell_result_metadata
+
+            shell_metadata = {}
+            shell_metadata_token = shell_result_metadata.set(shell_metadata)
+        tool_operation_token = bind_tool_operation(
+            trajectory.operation_id if trajectory is not None else tool_operation_id(_meta)
+        )
+        try:
+            if preamble is not None:
+                await preamble.finished(outcome=PreparationOutcome.HANDOFF)
+            # Inside the block that closes the operation: the start marker
+            # awaits its write ack, and an interrupt landing there would
+            # otherwise leave the operation open forever. Nothing between the
+            # trace and here awaits, so the marker still precedes the call.
+            if trajectory is not None:
+                await trajectory.started(
+                    tool_name=tool_name,
+                    tool_kind=tool_kind,
+                    batch_index=None,
+                    invocation_order=get_tool_invocation_order(context),
+                    arguments=args,
+                    invocation_metadata=_meta,
+                    # Resolved again after the call for the persisted carriage;
+                    # here it describes the call as dispatched, alongside the
+                    # argument fingerprint of those same arguments.
+                    tool_context=resolve_tool_call_context(context.function, args) or None,
+                    preamble_operation_id=(
+                        preamble.operation_id if preamble is not None and preamble.start_committed else None
+                    ),
+                )
+            # Declared before the tool runs: if cancellation lands before the result
+            # hooks finish, the kernel must not treat the raw output as final.
+            if review_result and isinstance(context.metadata, dict):
+                context.metadata[HOOK_RESULT_PENDING_KEY] = True
+            with observe_file_writes(mut_ctx, self._mutation_tracker, tool_name, call_id):
+                await call_next()
+        except MiddlewareTermination as stop:
+            terminated = True
+            stop.expose_tool_result(context)
+            raise
+        except Exception as exc:
+            errored = True
+            raised_error_kind = type(exc).__name__
+            raised_text = tool_error_result_text(exc)
+            error_text = tool_card_error_text(exc)
+            raise
+        except BaseException as exc:
+            cancelled = True
+            completed_before_cancel = process_completion.is_set() or isinstance(exc, SyncToolCancelledAfterCompletion)
+            raise
+        finally:
+            reset_tool_operation(tool_operation_token)
+            if shell_metadata_token is not None:
+                from chrys.service.tools.builtins.shell import shell_result_metadata
+
+                shell_result_metadata.reset(shell_metadata_token)
+            tool_result_metadata.reset(generic_metadata_token)
+            close_deferred_spills(deferred_spills_token)
+            process_effects_completed.reset(process_completion_token)
+            tool_payload_observation.reset(payload_observation_token)
+            if sub_agent_token is not None:
+                sub_agent_parent_call_id.reset(sub_agent_token)
+            if sub_agent_metadata_token is not None:
+                sub_agent_parent_result_metadata.reset(sub_agent_metadata_token)
+
+            if not isinstance(context.metadata, dict):
+                context.metadata = {}
+            rejected = bool(context.metadata.get(_APPROVAL_REJECTED_KEY, False))
+            finished_at = datetime.now(UTC)
+            elapsed_ms = int((time.monotonic() - start) * 1000)
+            # A rejected delegation reports no duration to the UI — it never
+            # ran — but the operation was open for the whole approval wait.
+            duration_ms = 0 if rejected else elapsed_ms
+            stamp_trajectory_timing(
+                context.metadata,
+                build_trajectory_timing(
+                    started_at=finished_at if rejected else started_at,
+                    finished_at=finished_at,
+                    duration_ms=duration_ms,
+                ),
+                overwrite=True,
+            )
+
+            if cancelled and trajectory is not None:
+                # Queue the interrupted trajectory close without waiting for its ack.
+                # Mutation settlement below has a separate cancellation-safe drain.
+                trajectory.finished_soon(outcome=ToolOutcome.INTERRUPTED, duration_ms=elapsed_ms)
+            if cancelled and mut_ctx is not None:
+                await settle_cancelled_tool(
+                    self._mutation_tracker,
+                    mut_ctx,
+                    call_id,
+                    self._mutation_coordinator,
+                    completed=completed_before_cancel,
+                    may_have_run=tool_may_have_run(context),
+                )
+            if not cancelled:
+                try:
+                    result_text = error_text or extract_result_text(context.result)
+                    invocation_metadata = context.metadata
+                    # Refresh to the final (approval-modified) args — everything
+                    # below (after-tool hooks, persisted provenance) must see the
+                    # arguments the tool actually ran with, same as the main
+                    # ToolEventMiddleware.
+                    args = final_tool_args(context, args)
+                    mut_ctx = abort_unexecuted_mutations(
+                        context,
+                        mut_ctx,
+                        rejected=rejected,
+                        terminated=terminated,
+                        tracker=self._mutation_tracker,
+                        coordinator=self._mutation_coordinator,
+                    )
+                    self._count_tool_call()
+
+                    settled_metadata = await settle_tool_mutations(
+                        generic_metadata=generic_metadata,
+                        shell_metadata=shell_metadata,
+                        tracker=self._mutation_tracker,
+                        coordinator=self._mutation_coordinator,
+                        mut_ctx=mut_ctx,
+                        call_id=call_id,
+                        errored=errored,
+                    )
+                    reviewed = await review_tool_result(
+                        call=AfterToolCall(
+                            tool_name=tool_name,
+                            kind=tool_kind,
+                            call_id=call_id,
+                            args=args,
+                            result_text=result_text,
+                            duration_ms=duration_ms,
+                            errored=errored,
+                            rejected=rejected,
+                            terminated=terminated,
+                            raised_text=raised_text,
+                            raised_error_kind=raised_error_kind,
+                            target_operation_id=trajectory.operation_id if trajectory is not None else None,
+                            origin=origin,
+                        ),
+                        context=context,
+                        invocation_metadata=invocation_metadata,
+                        metadata=settled_metadata,
+                        sub_agent_metadata=sub_agent_metadata,
+                        deferred_spills=deferred_spills,
+                        manager=self._hook_manager,
+                        extension_hooks=self._extension_hooks,
+                        session_id=self._session_id,
+                        profile_name=self._profile_name,
+                        workspace_cwd=self._workspace_cwd,
+                    )
+                    await self._bus.publish(
+                        InvocationToolCallResult(
+                            origin=origin,
+                            agent_name=self._agent_name,
+                            tool_name=tool_name,
+                            call_id=call_id,
+                            result=reviewed.card_text,
+                            image_contents=reviewed.images,
+                            duration_ms=duration_ms,
+                            metadata=reviewed.metadata,
+                            session_id=self._session_id,
+                        )
+                    )
+                    if trajectory is not None:
+                        # Bounded the way the kernel will bound it — see the
+                        # same call in ``tool_events``.
+                        await trajectory.payload_observed(
+                            result_text=preview_result_ceiling(
+                                reviewed.model_text,
+                                self._tool_result_ceiling_tokens,
+                                observation=payload_observation,
+                            ),
+                            image_count=len(reviewed.images),
+                            observation=payload_observation,
+                        )
+                        await trajectory.finished(
+                            outcome=tool_outcome(
+                                cancelled=terminated,
+                                rejected=rejected,
+                                errored=errored,
+                                result_metadata=reviewed.metadata,
+                            ),
+                            duration_ms=elapsed_ms,
+                            result_metadata=reviewed.metadata,
+                            error_kind=raised_error_kind,
+                        )
+                    await self._publish_progress()
+                except BaseException:
+                    # Interrupted while closing out a call that already ran:
+                    # the operation is open, and only this path can close it.
+                    if trajectory is not None:
+                        trajectory.finished_soon(outcome=ToolOutcome.INTERRUPTED, duration_ms=elapsed_ms)
+                    raise
+
+
+def _observe_task_exception(task: asyncio.Task[None]) -> None:
+    if task.cancelled():
+        return
+    with contextlib.suppress(Exception):
+        task.exception()

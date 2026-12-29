@@ -1,0 +1,296 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+
+"""User-owned remembered approval management."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shlex
+import stat
+import sys
+from pathlib import Path
+
+from chrys.app.cli.headless import write_error, write_warning
+from chrys.app.cli.launch_cwd import resolve_workspace_selector
+from chrys.foundation.branding import APP_COMMAND
+from chrys.foundation.config.settings import resolve_sessions_dir
+from chrys.foundation.config.warnings import trust_conflict_warning
+from chrys.foundation.i18n.formatting import format_message, sanitize_legacy_scalar
+from chrys.foundation.platform import get_platform
+from chrys.foundation.platform.files import secure_open_owner_verified_binary
+from chrys.foundation.util.session_ids import (
+    SESSION_SHORT_ID_LEN,
+    normalized_session_id,
+    same_session_id,
+    session_id_key,
+    session_short_id,
+)
+from chrys.orchestration.startup import bootstrap_runtime
+from chrys.service.approval.grant_store import GRANTS_FILE, ApprovalGrantStore, grant_matches_scope, session_grants_path
+from chrys.service.approval.reuse import ApprovalGrant, CommandKey, workdir_path
+from chrys.service.state._session_files import (
+    SESSION_BACKUP_FILE_NAME,
+    SESSION_FILE_NAME,
+    SESSION_RECOVERY_FILE_NAME,
+    validated_checkpoint,
+)
+from chrys.service.workspaces.registry import WorkspaceRegistryError, is_workspace_id
+
+_SESSION_META_FILES = (SESSION_FILE_NAME, SESSION_BACKUP_FILE_NAME, SESSION_RECOVERY_FILE_NAME)
+
+
+def _candidate_session_dirs(sessions_dir: Path, selector: str) -> list[Path]:
+    short_raw = session_short_id(selector)
+    if short_raw in {"", ".", ".."}:
+        raise ValueError("A session ID is required")
+    if not sessions_dir.is_dir():
+        return []
+    normalized = normalized_session_id(selector)
+    short_lower = short_raw.lower()
+    raw_candidates: list[Path] = []
+    try:
+        entries = sorted((entry for entry in sessions_dir.iterdir() if entry.is_dir()), key=lambda entry: entry.name)
+    except OSError:
+        entries = []
+    if normalized is not None:
+        raw_candidates.extend(entry for entry in entries if entry.name.lower() == short_lower)
+        probe_names = (short_lower, short_raw) if short_raw != short_lower else (short_lower,)
+    else:
+        raw_candidates.extend(entry for entry in entries if entry.name == short_raw)
+        probe_names = (short_raw,)
+    raw_candidates.extend(sessions_dir / name for name in probe_names if name)
+    discovered: list[Path] = []
+    seen_inodes: set[tuple[int, int]] = set()
+    seen_resolved: set[Path] = set()
+    for candidate in raw_candidates:
+        try:
+            info = candidate.stat()
+        except OSError:
+            continue
+        if not stat.S_ISDIR(info.st_mode):
+            continue
+        if info.st_ino:
+            location = (info.st_dev, info.st_ino)
+            if location in seen_inodes:
+                continue
+            seen_inodes.add(location)
+        else:
+            resolved = candidate.resolve()
+            if resolved in seen_resolved:
+                continue
+            seen_resolved.add(resolved)
+        discovered.append(candidate)
+    return discovered
+
+
+def _valid_grants(store: ApprovalGrantStore) -> list[ApprovalGrant]:
+    grants: list[ApprovalGrant] = []
+    for record in store.load():
+        try:
+            grants.append(ApprovalGrant.model_validate(record))
+        except ValueError, TypeError, RecursionError:
+            continue
+    return grants
+
+
+def _is_full_session_selector(selector: str, normalized: str | None) -> bool:
+    if normalized is not None:
+        return len(normalized) > SESSION_SHORT_ID_LEN
+    return len(selector) > SESSION_SHORT_ID_LEN or selector != session_short_id(selector)
+
+
+def _matches_short_selector(selector: str, normalized: str | None, identity: str) -> bool:
+    if normalized is not None:
+        return session_short_id(identity).lower() == normalized
+    return session_short_id(identity) == session_short_id(selector)
+
+
+def _folder_session_identities(folder: Path) -> set[str]:
+    identities: set[str] = set()
+    for filename in _SESSION_META_FILES:
+        path = folder / filename
+        if not path.is_file():
+            continue
+        try:
+            with secure_open_owner_verified_binary(path) as handle:
+                payload = json.loads(handle.read().decode("utf-8"))
+        except OSError, ValueError, RecursionError:
+            continue
+        envelope = validated_checkpoint(payload)
+        if envelope is None:
+            continue
+        sid = envelope["meta"].get("session_id")
+        if isinstance(sid, str) and sid.strip():
+            identities.add(sid.strip())
+    grants_path = folder / GRANTS_FILE
+    if grants_path.is_file():
+        for grant in _valid_grants(ApprovalGrantStore(grants_path)):
+            if grant.scope == "SESSION":
+                scope_id = grant.scope_id.strip()
+                if scope_id:
+                    identities.add(scope_id)
+    return identities
+
+
+def _stores(config_dir: Path, session: str | None, *, shared_only: bool) -> list[ApprovalGrantStore]:
+    if session is not None:
+        selector = session.strip()
+        if not selector:
+            raise ValueError("Session ID must not be empty")
+        session_grants_path(config_dir, selector)
+        sessions_dir = resolve_sessions_dir(config_dir, create=False)
+        candidates = _candidate_session_dirs(sessions_dir, selector)
+        if not candidates:
+            raise ValueError("Session directory does not exist")
+        normalized = normalized_session_id(selector)
+        folder_ids = [(folder, _folder_session_identities(folder)) for folder in candidates]
+        is_full_id = _is_full_session_selector(selector, normalized)
+        if is_full_id:
+            for _, identities in folder_ids:
+                if len({session_id_key(ident) for ident in identities}) > 1 and any(
+                    same_session_id(ident, selector) for ident in identities
+                ):
+                    raise ValueError("Session directory has conflicting session identities")
+            explicit = [
+                folder
+                for folder, identities in folder_ids
+                if any(same_session_id(ident, selector) for ident in identities)
+            ]
+            if len(explicit) == 1:
+                return [ApprovalGrantStore(explicit[0] / GRANTS_FILE)]
+            if len(explicit) > 1:
+                raise ValueError(f"Multiple session directories match {selector!r}")
+            if len(candidates) == 1 and not folder_ids[0][1]:
+                return [ApprovalGrantStore(candidates[0] / GRANTS_FILE)]
+            raise ValueError("Session directory does not match requested session ID")
+        distinct_ids = {session_id_key(ident) for _, identities in folder_ids for ident in identities}
+        if len(candidates) > 1 or len(distinct_ids) > 1:
+            raise ValueError(f"Ambiguous session ID {selector!r}; pass the full session UUID")
+        identities = folder_ids[0][1]
+        if identities and not all(_matches_short_selector(selector, normalized, ident) for ident in identities):
+            raise ValueError("Session directory does not match requested session ID")
+        return [ApprovalGrantStore(candidates[0] / GRANTS_FILE)]
+    if shared_only:
+        return [ApprovalGrantStore(config_dir / GRANTS_FILE)]
+    sessions = resolve_sessions_dir(config_dir, create=False)
+    paths = [config_dir / GRANTS_FILE, *sorted(sessions.glob(f"*/{GRANTS_FILE}"))]
+    return [ApprovalGrantStore(path) for path in paths]
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog=f"{APP_COMMAND} approval",
+        description="Manage remembered approvals. Use 'approval baseline --help' for personalized rules.",
+    )
+    parser.add_argument(
+        "action", nargs="?", choices=["list", "revoke", "clear"], default="list", help="What to do (default: list)"
+    )
+    parser.add_argument("id", nargs="?", help="Full grant ID for revoke")
+    parser.add_argument("--session", help="Select one saved session (full or short ID)")
+    parser.add_argument("--workdir", metavar="DIR", help="Filter grants by working directory")
+    parser.add_argument("--project", dest="workdir", help=argparse.SUPPRESS)
+    parser.add_argument("--workspace", metavar="WORKSPACE", help="Filter shared grants by workspace name or ID")
+    parser.add_argument("--all", action="store_true", help="Explicitly clear all shared and session grants")
+    parser.add_argument("--json", action="store_true", help="List structured records")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    actual = argv if argv is not None else sys.argv[1:]
+    if actual[:1] == ["baseline"]:
+        from chrys.app.cli.approval_baselines import main as baseline_main
+
+        return baseline_main(actual[1:])
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if (args.action == "revoke") != bool(args.id):
+        parser.error("revoke requires a grant ID; other commands do not accept one")
+    if args.workdir == "":
+        parser.error("--workdir requires a non-empty directory")
+    if args.session is not None and not args.session.strip():
+        parser.error("--session requires a non-empty session ID")
+    workspace = args.workspace
+    if workspace is not None:
+        if not workspace.strip():
+            parser.error("--workspace requires a non-empty workspace name or ID")
+        if args.workdir is not None or args.session is not None:
+            parser.error("--workspace cannot be combined with --workdir or --session")
+    filtered = args.session is not None or args.workdir is not None or workspace is not None
+    if args.action == "clear" and not (args.all or filtered):
+        parser.error("clear requires --all, --session, --workdir or --workspace")
+    if args.all and (args.action != "clear" or filtered):
+        parser.error("--all is only valid with an unfiltered clear")
+    bootstrap = bootstrap_runtime(configure_stdio=True, setup_telemetry=False)
+    for warning in bootstrap.warnings:
+        write_warning(warning.message, code=warning.code, as_json=args.json)
+    if bootstrap.loaded.trust_conflicts:
+        warning = trust_conflict_warning(bootstrap.loaded.trust_conflicts)
+        write_warning(warning.message, code=warning.code, as_json=args.json)
+    scope_key = None
+    if workspace is not None:
+        # A full ID always means that workspace, including a deleted one whose grants remain.
+        if not is_workspace_id(workspace):
+            try:
+                selected, _ = resolve_workspace_selector(workspace)
+            except WorkspaceRegistryError as error:
+                # CLI entry-point output stays English (AGENTS.md).
+                write_error(format_message(error.display_message), as_json=args.json, code=error.code)
+                return 1
+            workspace = selected.id
+        scope_key = ("WORKSPACE", workspace)
+    elif args.workdir is not None:
+        scope_key = ("WORKDIR", workdir_path(args.workdir))
+    try:
+        stores = _stores(get_platform().config_dir, args.session, shared_only=workspace is not None)
+    except ValueError as error:
+        parser.error(str(error))
+    if args.action == "clear":
+        results = [store.clear(scope_key=scope_key) for store in stores]
+        if not all(results):
+            sys.stderr.write("Some approval stores could not be cleared.\n")
+            return 1
+        sys.stdout.write("Cleared selected grants.\n")
+        return 0
+    rows: list[tuple[ApprovalGrantStore, ApprovalGrant]] = []
+    for store in stores:
+        rows.extend(
+            (store, grant)
+            for grant in _valid_grants(store)
+            if scope_key is None or grant_matches_scope(grant.scope, grant.scope_id, grant.workdir, scope_key)
+        )
+    if args.action == "revoke":
+        for store, grant in rows:
+            if grant.id == args.id:
+                if store.revoke(grant.id):
+                    sys.stdout.write(f"Revoked {grant.id}.\n")
+                    return 0
+                sys.stderr.write("Grant could not be revoked.\n")
+                return 1
+        sys.stderr.write("No matching grant.\n")
+        return 1
+    if args.json:
+        sys.stdout.write(
+            json.dumps(
+                [grant.model_dump(mode="json", exclude_none=True) for _, grant in rows], ensure_ascii=True, indent=2
+            )
+            + "\n"
+        )
+    else:
+        for _, grant in rows:
+            if isinstance(grant.key, CommandKey):
+                command = grant.key.command
+                target = shlex.join(command) if isinstance(command, tuple) else command
+            else:
+                target = grant.key.path
+            scope_label = "workspace" if grant.scope == "WORKSPACE" else "workdir"
+            scope_value = grant.workdir if grant.scope == "SESSION" else grant.scope_id
+            sys.stdout.write(
+                sanitize_legacy_scalar(
+                    f"{grant.id}  {grant.scope} {grant.scope_id}  {scope_label}={scope_value}  {'prefix' if grant.prefix else 'exact'} {target}"
+                )
+                + "\n"
+            )
+        if not rows:
+            sys.stdout.write("No remembered approvals.\n")
+    return 0

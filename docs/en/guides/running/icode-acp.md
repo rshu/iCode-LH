@@ -1,0 +1,62 @@
+# Use the iCode ACP server
+
+Editors and development tools that support the Agent Client Protocol (ACP) can connect to iCode as an agent backend. The client provides the UI while iCode communicates over stdio to run agents, execute tools, and save sessions.
+
+Install iCode and configure at least one model before connecting. See [Getting started with iCode](../../start/getting-started.md) and [Configure models](../configuration/models.md).
+
+## Connect to iCode
+
+In your ACP client's "Add agent" settings, enter:
+
+| Field | Value |
+| --- | --- |
+| Executable | `icode` |
+| Arguments | `acp` |
+
+This runs:
+
+```shell
+icode acp
+```
+
+If your client uses a single command field, enter `icode acp`. If the client offers **Fetch models**, enter your provider connection details to list model IDs before saving a profile (leave the API key blank for anonymous endpoints), or type a model ID manually.
+
+Verify the connection:
+
+1. Start or connect to iCode in the client.
+2. Create a session and send a message.
+3. Confirm you receive a reply from iCode.
+
+## Configure startup options
+
+Append any of these options after `acp`:
+
+| Option | Default | Purpose |
+| --- | --- | --- |
+| `-a`, `--agent <agent>` | `Code` | Agent for new sessions (by name, display name, or ID). Restored sessions keep their saved agent. See [Configure agents](../configuration/agents.md). |
+| `--approval <mode>` | `manual` | Initial approval mode for created or restored sessions: `manual`, `auto`, or `bypass`. Use `bypass` with care—it skips approval and executes tools directly. See [Configure approval modes](../configuration/approval.md). |
+| `-C`, `--workdir <directory>` | None | Default working directory when the client does not supply one. Verified to exist at startup. |
+| `--ask-user-timeout <seconds>` | No time limit | Maximum wait time for the client to answer an agent question. Omit or set `<= 0` for no limit. |
+
+## Working directories and sessions
+
+- **Working directory precedence**: Clients may supply an existing absolute path when creating or restoring a session; when both are present, the client's directory overrides `--workdir`.
+- **Workspaces and sessions**: Workspace sessions use the workspace's primary folder (and expose primary and available reference folder paths in the ACP session list), while Unspecified sessions use their saved working directory. Sessions are stored in iCode's session directory (see [Find the session ID and storage location](../daily-use/sessions.md#find-the-session-id-and-storage-location)) and appear in the TUI's **Chat Sessions** window when **ACP** is checked (see [Resume an existing session](../daily-use/sessions.md#resume-an-existing-session)).
+- **Client MCP servers**: Only HTTP MCP servers passed by the client are accepted (stdio and SSE are rejected), and headers are sent as-is without expanding `{{ENV_VAR}}`. Configure stdio servers in the [agent's MCP settings](../extensions/mcp.md) instead (which support stdio and Streamable HTTP; legacy SSE requires a bridge).
+- **Background commands**: Shell commands moved to the background keep running across turns and stop when the client closes the session or iCode exits. See [Commands that keep running in the background](../configuration/tools.md#commands-that-keep-running-in-the-background).
+
+## Interact through the client
+
+- **Streaming and retries**: Replies and readable main-agent reasoning stream in real time (sub-agent reasoning is omitted). If a reply fails partway, partial text stays visible, and retrying continues or regenerates while keeping completed tool calls. Canceling from the client interrupts the active task.
+- **Errors and sub-agents**: Failures report the underlying cause (for example, `Error code: 402 - Insufficient Balance`) along with error category and retry hints. Sub-agent failures return to the main agent unless the client supports pausing for **Retry** / **Abort**.
+- **Image input**: With vision-capable models, prompts accept PNG, JPEG, GIF, or WebP images up to 32 MB each and about 35 MB total per prompt (other formats are rejected; exceeding the total limit breaks the connection). Images exceeding the configured size limit (256 KB by default) are automatically compressed before being sent to the model; see [Create a model profile](../configuration/models.md#create-a-model-profile).
+- **Session management**: When supported by the client, closed sessions can be restored in the same directory; deleting a session permanently removes iCode's local record.
+- **Questions and approvals**:
+  - Agent questions require client support for the `_chrys/request_input` extension request (exposed as `chrys/request_input` in SDKs that auto-prefix underscores), bounded by `--ask-user-timeout`.
+  - Approval requests wait indefinitely by default; to auto-decline unanswered requests, configure a [human approval timeout](../configuration/approval.md#set-the-human-approval-timeout).
+- **Session settings and full reload**:
+  - Each successful `session/set_mode` sends one `current_mode_update`, even during a turn or when selecting the same mode again. Pending approval requests still need their own response.
+  - The session model picker shows only profiles with a complete configuration. You can still edit incomplete profiles in model settings.
+  - Switching a session's approval mode or model in the client does not modify local iCode config; using iCode's extension requests to edit settings, agents, or model profiles writes to local config.
+  - When you save a default model by its unique local display name, iCode saves the model ID. Existing settings files can still use names. The session keeps the same model across reloads and workspace changes, even if another profile takes its name.
+  - If the client supports full reload, you can pick up edited settings, agent/model profiles, memory, skills, hooks, and MCP connections for the current session without restarting the server (TUI-only themes and shortcuts are unaffected). A model chosen for the session (or set via `CHRYS_MODEL_PROFILE`) is kept unless its profile was removed, in which case iCode falls back to the default; on reload failure, the session continues with its previous configuration.

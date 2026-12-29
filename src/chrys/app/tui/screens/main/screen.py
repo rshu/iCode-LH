@@ -97,6 +97,7 @@ from chrys.app.tui.support.gc_freeze import (
     prepare_textual_screen_for_gc,
     raise_gc_freeze_hook_errors,
 )
+from chrys.app.tui.support.lh_session import LongHorizonSession
 from chrys.app.tui.terminal.panel import ShellPanel
 from chrys.app.tui.terminal.widget import Terminal
 from chrys.app.tui.util.diff_entries import DiffFocus
@@ -158,6 +159,7 @@ from chrys.app.tui.widgets.trajectory import TrajectoryDashboard
 from chrys.app.tui.widgets.workflow import text as workflow_text
 from chrys.app.tui.widgets.workflow.graph import WorkflowGraph
 from chrys.app.tui.widgets.workflow.panel import WorkflowPanel
+from chrys.app.workspace_commands import COMMAND_UNAVAILABLE_RUNNING
 from chrys.foundation import guard
 from chrys.foundation.config.errors import RELOAD_SESSION_CHANGED, config_error_display
 from chrys.foundation.config.settings import (
@@ -189,8 +191,8 @@ from chrys.foundation.text.slash import parse_slash_draft
 from chrys.foundation.util.abandonable import run_abandonable
 from chrys.sdk import ApprovalDefaultWrite, ApprovalMode, ApprovalModes
 from chrys.service.mutations.live_diff import LiveDiffOwner, LiveDiffTracker
-from chrys.service.profiles.models.resolver import model_for_agent
-from chrys.service.profiles.models.schema import UNCONFIGURED_MODEL_ID, is_model_profile_selectable
+from chrys.service.profiles.models.resolver import model_for_agent, resolve_selectable_profile
+from chrys.service.profiles.models.schema import UNCONFIGURED_MODEL_ID, BoundModelProfile, is_model_profile_selectable
 from chrys.service.session.sub_agent_transcript import load_persisted_sub_agent_transcript
 from chrys.service.state.store import ChatSessionMeta, SessionMeta
 
@@ -420,6 +422,7 @@ class MainScreen(RightClickScreenCopyMixin, Screen):
             workspace_mru_max_entries=workspace_mru_max_entries,
         )
         self._state = MainScreenState()
+        self._lh_session = LongHorizonSession()
         self._state.session.on_transition_change = self._on_foreground_transition_changed
         self._reset_program_status = reset_program_status or (lambda: None)
         self._editor_mode = EditorMode.parse(editor_keymap)
@@ -1007,6 +1010,26 @@ class MainScreen(RightClickScreenCopyMixin, Screen):
             LANGUAGE_UNKNOWN_LOCALE.bind(locale=requested_locale),
         )
 
+    def _open_long_horizon(self) -> None:
+        from chrys.app.tui.screens.long_horizon import LongHorizonScreen
+
+        if not self._lh_session.running and not self._can_switch_app_mode():
+            self._warn_slash_command(
+                COMMAND_UNAVAILABLE_RUNNING.bind(name="lh"), title=workflow_text.MODE_BUSY_TITLE.bind()
+            )
+            return
+        profile = resolve_selectable_profile(self._services.model_registry, running_model(self._state, self._services))
+        self.app.push_screen(
+            LongHorizonScreen(
+                Path(self._workspace_cwd()),
+                profile.id if profile is not None and not isinstance(profile, BoundModelProfile) else "",
+                session=self._lh_session,
+                settings_handle=self._services.settings_handle,
+                locale_controller=self._locale_controller,
+                can_launch=self._can_switch_app_mode,
+            )
+        )
+
     def _open_plugins(self, arg: str) -> None:
         self._start_worker(partial(self._manage_plugins, arg))
 
@@ -1137,6 +1160,7 @@ class MainScreen(RightClickScreenCopyMixin, Screen):
             ask_side_question=self.action_btw,
             browse_session_list=self.action_sessions,
             workflow_selection=self.action_workflow,
+            open_long_horizon=self._open_long_horizon,
             run_plugin_command=self._open_plugins,
             open_guide=self._navigation.open_guide,
             edit_session_title=self._session_title.open_editor,
@@ -2113,6 +2137,7 @@ class MainScreen(RightClickScreenCopyMixin, Screen):
             self._locale_controller.unregister_surface(self)
         if self._workflow_timer is not None:
             self._workflow_timer.stop()
+        await self._lh_session.shutdown()
         await self._workflow.close()
         await self._btw.shutdown()
         try:
@@ -3713,8 +3738,8 @@ class MainScreen(RightClickScreenCopyMixin, Screen):
 
     @property
     def background_tasks_running(self) -> bool:
-        """Whether any of the session's background commands runs."""
-        return any(task.running for task in self.background_tasks_state)
+        """Whether quitting would stop a background command or long-horizon trial."""
+        return self._lh_session.running or any(task.running for task in self.background_tasks_state)
 
     def _background_task(self, task_id: str) -> BackgroundTaskView | None:
         return next((task for task in self.background_tasks_state if task.id == task_id), None)
@@ -3729,6 +3754,12 @@ class MainScreen(RightClickScreenCopyMixin, Screen):
         stops; *exiting* when quitting stops them. Await it in a worker: the
         answer arrives through this screen's queue.
         """
+        if exiting and self._lh_session.running:
+            from chrys.app.tui.screens.dialogs.base import ask_dialog
+            from chrys.app.tui.screens.long_horizon import confirm_stop
+
+            if not await ask_dialog(self.app.push_screen, confirm_stop(self._locale_controller, exiting=True)):
+                return False
         tasks = [
             task
             for task in self.background_tasks_state

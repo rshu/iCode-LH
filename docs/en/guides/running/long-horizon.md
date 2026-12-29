@@ -1,8 +1,8 @@
 # Run long-horizon tasks with icode lh
 
-Use `icode lh` on macOS or Linux to give a task file to a Worker and an
-independent Reviewer. An external controller manages their turns, checks
-and retries. You only need the controller for this feature.
+On macOS or Linux, use `/lh` in chat or `icode lh` in the terminal to
+assign a task to a Worker and an independent Reviewer. An external
+controller manages their turns, checks and retries.
 
 ## Prepare the controller and model
 
@@ -38,7 +38,7 @@ uv sync --locked
 uv run icode lh doctor -m my-model
 ```
 
-## Run a trial
+## Start and monitor a trial in chat
 
 > **Both roles bypass approval.** The Worker and Reviewer can run shell
 > commands and write files. Successful delivery can change files directly
@@ -47,6 +47,32 @@ uv run icode lh doctor -m my-model
 > the selected model and the two role profiles. It does not restrict access
 > to the host.
 
+1. Start `uv run icode` and enter `/lh` when chat is idle. Type the requirements
+   in **Task** or enter a UTF-8 file path in **Task file**. Use only one.
+2. Check the project and local model, which default to the current session's
+   selections. The panel generates task and trial IDs and suggests
+   `~/icode-lh-runs/<trial>` for output. Add a verification command if needed.
+   Leave limits blank to use the controller's defaults.
+3. Select **Start** and confirm unattended execution. The monitor shows
+   elapsed time, call counts for each role and the most recent activity.
+   **Hide** returns to chat while the trial runs. Use `/lh` to reopen it.
+   Avoid editing the project until the trial ends.
+
+**Stop** or quitting iCode shuts down the controller. Work since the last
+saved revision may be lost. To resume, open a recent trial from the dropdown.
+For a CLI trial, enter its **Output** directory, choose **Load output** and
+supply the original task file, project, model and settings. Review the
+verification and delivery results before selecting **Resume** and confirming
+unattended execution again. The panel reads the work ID and revision from
+a valid `selection.json`. Without it, you can start fresh with **New trial**.
+
+iCode saves typed tasks under `~/.chrys/lh-tasks/` and the 12 most recent
+trial settings, including verification commands, in `~/.chrys/lh-trials.json`.
+Keep secrets out of both.
+
+## Run a trial
+
+For the same unattended execution from the command line, use `icode lh run`.
 Put the requirements in a UTF-8 text file. Choose a new or empty output
 directory. Keep the project, output, controller and `~/.chrys` directories
 separate. Logs and transcripts can include source code and task details,

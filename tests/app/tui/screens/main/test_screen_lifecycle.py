@@ -39,6 +39,9 @@ def test_unmount_shuts_down_buddy_before_flushing_notifications() -> None:
     async def flush_notifications() -> None:
         calls.append("flush_notifications")
 
+    async def shutdown_long_horizon() -> None:
+        calls.append("long_horizon_shutdown")
+
     async def close_workflow() -> None:
         calls.append("workflow_close")
 
@@ -53,6 +56,7 @@ def test_unmount_shuts_down_buddy_before_flushing_notifications() -> None:
         app=SimpleNamespace(screen_change_signal=SimpleNamespace(unsubscribe=lambda _owner: None)),
         _events=SimpleNamespace(close_approval_waits=lambda: calls.append("approval_waits_close")),
         _workflow_timer=None,
+        _lh_session=SimpleNamespace(shutdown=shutdown_long_horizon),
         _workflow=SimpleNamespace(close=close_workflow),
         _btw=SimpleNamespace(shutdown=close_btw),
         _services=SimpleNamespace(session_events=_SessionEvents()),
@@ -68,6 +72,7 @@ def test_unmount_shuts_down_buddy_before_flushing_notifications() -> None:
     assert calls == [
         "history_selection_release",
         "approval_waits_close",
+        "long_horizon_shutdown",
         "workflow_close",
         "btw_close",
         "unsubscribe",

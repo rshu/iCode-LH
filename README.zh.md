@@ -2,7 +2,7 @@
 
 简体中文 | [English](README.md)
 
-iCode-LH 为 iCode 新增了 `icode lh` 命令。Worker 负责实现任务，Reviewer 独立检查结果。长程任务使用单独安装的控制器来安排重试、保存进度，方便你恢复任务。其他 iCode 功能可以独立使用。
+iCode-LH 在对话中新增了 `/lh`，在终端中提供 `icode lh` 命令。Worker 负责实现任务，Reviewer 独立检查结果。长程任务使用单独安装的控制器来安排重试、保存进度，方便你恢复任务。其他 iCode 功能可以独立使用。
 
 ## 快速上手长程任务
 
@@ -14,7 +14,7 @@ uv run icode lh doctor
 uv run icode lh run --help
 ```
 
-运行 `uv run icode` 后按 **F4** 配置模型。[开始试跑](docs/zh-Hans/guides/running/long-horizon.md#开始试跑)前，请在隔离环境中准备一份可丢弃的项目副本。**两个角色都能跳过审批执行 Shell 命令和写入文件。**
+请在隔离环境中准备一份可丢弃的项目副本。**两个角色都能跳过审批执行 Shell 命令和写入文件。** 运行 `uv run icode` 后按 **F4** 配置本地模型，再[在对话中输入 `/lh`](docs/zh-Hans/guides/running/long-horizon.md#在对话中启动并监控试跑)，填写任务或指定任务文件。再次输入 `/lh` 可以查看进度或恢复试跑。如需编写脚本，可[从命令行开始试跑](docs/zh-Hans/guides/running/long-horizon.md#开始试跑)。
 
 > **开发中。** 接口、文件格式和默认设置在不同版本之间仍会变化。
 

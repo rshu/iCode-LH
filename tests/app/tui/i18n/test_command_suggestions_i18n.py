@@ -226,6 +226,7 @@ def test_manual_pages_render_english_byte_identically_and_translate_at_display(
         "  /usage        - Show token usage and speed across all sessions\n"
         "  /settings     - Open the Settings panel\n"
         "  /plugins      - Manage plugins and extensions, preview changes and run tests\n"
+        "  /lh           - Start, monitor or resume a long-horizon task\n"
         "  /workflow     - Open Workflow mode and select a workflow\n"
         "  /help         - Open the user guide\n"
         "  /man          - Show manual page for a command\n"

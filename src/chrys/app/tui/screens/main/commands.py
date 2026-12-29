@@ -114,6 +114,7 @@ _DESCRIPTION_RENAME = msg(
 _DESCRIPTION_SESSIONS = msg("tui.commands.description.sessions", fallback="Browse saved sessions or open one by ID")
 _DESCRIPTION_THEME = msg("tui.commands.description.theme", fallback="Set color theme")
 _DESCRIPTION_LANGUAGE = msg("tui.commands.description.language", fallback="Set display language")
+_DESCRIPTION_LH = msg("tui.commands.description.lh", fallback="Start, monitor or resume a long-horizon task")
 _DESCRIPTION_CHDIR = msg("tui.commands.description.chdir", fallback="Change working directory")
 _DESCRIPTION_COPY = msg(
     "tui.commands.description.copy",
@@ -560,6 +561,7 @@ class SlashCommandActionPort(Protocol):
     def ask_side_question(self, question: str, /) -> None: ...
     def browse_sessions(self, arg: str) -> None: ...
     def open_workflows(self) -> None: ...
+    def open_long_horizon(self) -> None: ...
     def plugins(self, arg: str) -> None: ...
     def open_guide(self) -> None: ...
     def rename_session(self, arg: str = "") -> None: ...
@@ -632,6 +634,7 @@ class SlashCommandActions:
     configure_settings: Callable[[str], None]
     show_manual_pages: Callable[[list[ManPageSpec], int], None]
     warn: Callable[[MessageRef | str, MessageRef | str, float | None], None]
+    open_long_horizon: Callable[[], None] = lambda: None
     run_plugin_command: Callable[[str], None] = lambda _arg: None
     run_workspace_command: Callable[[str], None] = lambda _arg: None
     is_workspace_assigned: Callable[[], bool] = lambda: False
@@ -1258,6 +1261,13 @@ class MainSlashCommandRegistry:
                 allow_while_running=False,
                 synopsis="/plugins [command] [args]",
                 man_page=_MAN_PLUGINS.bind(),
+            ),
+            SlashCommandDef(
+                "lh",
+                _DESCRIPTION_LH.bind(),
+                action=lambda _: actions.open_long_horizon(),
+                allow_while_running=True,  # A background task's monitor remains accessible during a chat turn.
+                synopsis="/lh",
             ),
             SlashCommandDef(
                 "workflow",

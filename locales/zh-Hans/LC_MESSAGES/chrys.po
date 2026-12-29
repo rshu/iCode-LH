@@ -6841,6 +6841,12 @@ msgstr "打开用户指南"
 msgid "tui.commands.description.language"
 msgstr "设置显示语言"
 
+#. English: Start, monitor or resume a long-horizon task
+#. chrys-meta={"fingerprint":"f3c9f4a241f4c5bcef71f6dfca30f1b40d5f89e5d9ef0be0ae6377de026d3ed3","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/screens/main/commands.py
+msgid "tui.commands.description.lh"
+msgstr "启动、监控或恢复长程任务"
+
 #. English: Show manual page for a command
 #. chrys-meta={"fingerprint":"33b413cc648122d8bbafdb627cad520b9e034ef3ce7fb8a3fd4886f64656f4be","multiline":false,"placeholders":[]}
 #: src/chrys/app/tui/screens/main/commands.py
@@ -9298,6 +9304,384 @@ msgstr "跟随系统"
 #: src/chrys/app/tui/language.py
 msgid "tui.language_picker.title"
 msgstr "显示语言"
+
+#. English: Hide to return to chat. Reopen with /lh. Avoid editing the project
+#. until the trial ends.
+#. chrys-meta={"fingerprint":"cca0e598e23276a8643e4e8085fde19669c7748eafbccc5aab24ade839a304a0","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.background"
+msgstr "隐藏后可返回聊天，用 /lh 重新打开。试跑结束前请避免编辑该项目。"
+
+#. English: IDs must start with a letter or digit. Use only A-Z, a-z, 0-9,
+#. dots, hyphens and underscores.
+#. chrys-meta={"fingerprint":"9af3251bbc1bbae2e8a3224088192248cc8b938b74a03d9ae5f4f7e7c36f9c0e","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.bad_id"
+msgstr "ID 必须以字母或数字开头。仅限英文字母、数字、点、连字符和下划线。"
+
+#. English: Use positive seconds for time limits and positive integers for
+#. turns and calls.
+#. chrys-meta={"fingerprint":"c88713b4e3167e4dfb874998f705d2a7fa1747d6bbc8ebb9aed646ef67bf552a","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.bad_limit"
+msgstr "时限必须为正秒数，轮数和调用次数必须为正整数。"
+
+#. English: Check the paths. Use absolute paths or paths relative to the
+#. project.
+#. chrys-meta={"fingerprint":"6ba47fa8b9cf227debed7d75decb2081e8a08e442bcd2ddfa883f8209dc5e7d0","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.bad_path"
+msgstr "请检查路径。请使用绝对路径或相对于项目的路径。"
+
+#. English: Bounded control requires the suite workflow and a verification
+#. command.
+#. chrys-meta={"fingerprint":"82bc6c6a2c9cf23b0ac4d13fc4b7ab4e6514ad374be9abcba68e61bd15dfed25","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.bounded"
+msgstr "bounded 策略需要选择 suite 工作流并填写验证命令。"
+
+#. English: Budget (s)
+#. chrys-meta={"fingerprint":"1f9a1c8e8284b3dc6ac06142419ba30643ea863e89b51e0cf8c8607f6bf43dd9","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.budget_seconds"
+msgstr "总预算（秒）"
+
+#. English: Wait for the active turn or workflow to finish.
+#. chrys-meta={"fingerprint":"a750e98138199837e7ec76c7005418a9917e85aba9beb7554b598efa441314a9","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.busy"
+msgstr "请等待当前对话轮次或工作流结束。"
+
+#. English: Worker calls  {workers}    Reviewer calls  {reviewers}    Latest
+#. activity  {role}
+#. chrys-meta={"fingerprint":"58d11c895ef55c92b9c5e379ed8dad5cd3fc78477d8f54a9af6cb30cd132afaf","multiline":false,"placeholders":["reviewers","role","workers"]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.calls"
+msgstr "Worker 调用  {workers}    Reviewer 调用  {reviewers}    最近活动  {role}"
+
+#. English: Verification  {verification}    Accepted  {accepted}    Delivered
+#. {delivered}
+#. chrys-meta={"fingerprint":"3037486ef8ce277df853e78ac388f53c85ebac9e34d3ad57d3ee7b00ae36e712","multiline":false,"placeholders":["accepted","delivered","verification"]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.checks"
+msgstr "验证  {verification}    已接受  {accepted}    已交付  {delivered}"
+
+#. English: Type a task or enter a task file path. Use just one.
+#. chrys-meta={"fingerprint":"3a967a325583ceca811a16f3ff326fbe66523752fae123df7ff7ead76fc9d34b","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.choose_task"
+msgstr "请在任务描述和任务文件路径中任选一项填写。"
+
+#. English: Close
+#. chrys-meta={"fingerprint":"b539b71b98c3530fcd17b6257d0bcdd95ec41dbd6ba78a0b8ad40de8ddc5103e","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.close"
+msgstr "关闭"
+
+#. English: Allow unattended execution?
+#. chrys-meta={"fingerprint":"03f5fb6d34c3baff42aeb0016f77f843e2693025edae7133c5965705e70c7e24","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.consent"
+msgstr "允许无人值守执行？"
+
+#. English: Control profile
+#. chrys-meta={"fingerprint":"ba87f1f629657d7b82afdeb341552b903ad03ce24f9a2aa8015e5dd42bb2c8d9","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.control_profile"
+msgstr "控制策略"
+
+#. English: Long-horizon trial ended. Open /lh to check delivery.
+#. chrys-meta={"fingerprint":"0ec1f642b6db43b745611939ddbb6c1c41263cbb52c76b5a529aa74285815a7e","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.done"
+msgstr "长程试跑已结束。用 /lh 查看交付情况。"
+
+#. English: Controller exited with code {code}
+#. chrys-meta={"fingerprint":"1c60a8dbf6629fd017e654969ac26c599356431dc3f8d3ec5ed1905c5560f7fb","multiline":false,"placeholders":["code"]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.exit"
+msgstr "控制器已退出，退出码为 {code}"
+
+#. English: Trial failed (exit {code}). Check the project, model and output,
+#. then run icode lh doctor.
+#. chrys-meta={"fingerprint":"9c27e6b2c3b1497b637ba132fbfd6dc6ab86be68ac4e555e306de6864b389acd","multiline":false,"placeholders":["code"]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.failed"
+msgstr "试跑失败（退出码 {code}）。请检查项目、模型和输出目录，再运行 icode lh doctor。"
+
+#. English: Hide
+#. chrys-meta={"fingerprint":"b52171646290482e9e4967ddbdbbc7c2318bc8701679b0fc552a6848550f032b","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.hide"
+msgstr "隐藏"
+
+#. English: Supply the original task file, project, model and settings before
+#. resuming.
+#. chrys-meta={"fingerprint":"9084df2ad46bbe2733ab84ecaeeeb56d4d302dc7abb9772668f646bc5dc660ff","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.import_hint"
+msgstr "恢复前请填写原来的任务文件、项目、模型和设置。"
+
+#. English: Cannot read a valid selection.json here. Check the output path,
+#. ownership and file format.
+#. chrys-meta={"fingerprint":"8d11df4581626d57f2e01047814240dc5ff3ca16f92f8a179ad993561d77e14c","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.invalid"
+msgstr "无法读取有效的 selection.json。请检查输出路径、文件所有者和文件格式。"
+
+#. English: Trial settings · blank limits use controller defaults
+#. chrys-meta={"fingerprint":"0cc6f6f01cf3f187f5e0de5ec4469492a5918369ba2cac480a16b756f08c03d7","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.limits"
+msgstr "试跑设置 · 留空的限制使用控制器默认值"
+
+#. English: Load output
+#. chrys-meta={"fingerprint":"23137c8bc5ca6457f227ae772fe8738cf676efc21e7277ddeb003764ae097933","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.load"
+msgstr "读取结果"
+
+#. English: Max role calls
+#. chrys-meta={"fingerprint":"55fbc99684693d736661b3c2c0c4decea4094e260806368a3f8b642e7a9c9d1d","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.max_role_calls"
+msgstr "最大调用次数"
+
+#. English: Max turns
+#. chrys-meta={"fingerprint":"36fdf943866e65bc3f12ea7a5c82ae1fd3be06226e3f204b996424ecb83c306a","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.max_turns"
+msgstr "最大轮数"
+
+#. English: No saved selection.json in this output directory. Resume requires a
+#. saved result.
+#. chrys-meta={"fingerprint":"a64286100e918ae09d2a013c2f2bcc06623b40a0db779f3e9faeaa8fc3d1cdb1","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.missing"
+msgstr "此输出目录下没有已保存的 selection.json。恢复需要已保存的结果。"
+
+#. English: Model
+#. chrys-meta={"fingerprint":"c820b93516ff203603ed60a227ea14ad662f6ca472bb143e0987a574f55d0eba","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.model"
+msgstr "模型"
+
+#. English: Local profile ID or name · F4 to configure
+#. chrys-meta={"fingerprint":"3e5fcdddbe303a978b70112dd19e3926082714dbb8abcd6524835df44ac44c70","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.model_hint"
+msgstr "本地模型 ID 或名称 · 按 F4 配置"
+
+#. English: No
+#. chrys-meta={"fingerprint":"1b99337ed7dffb10392933796a168aafaa278554d8694f8ae9ea9245089726e6","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.no"
+msgstr "否"
+
+#. English: Choose an empty output directory or use Load output to open a saved
+#. trial.
+#. chrys-meta={"fingerprint":"90e1e10d43db7f1cfe50d3c8a1e62f184b0dadb13b7eabf6988057d03fcb2f5a","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.occupied"
+msgstr "请选择空的输出目录，或使用“读取结果”打开已保存的试跑。"
+
+#. English: Optional
+#. chrys-meta={"fingerprint":"05c40721fd6fc83ed4fcc87948569baed802cce919f7dd932cba8b815d848ad6","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.optional"
+msgstr "可选"
+
+#. English: Output
+#. chrys-meta={"fingerprint":"05859c2cb178f6b52e68ea789358b4f6d9958c27ad628104ccee05f67586426d","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.output"
+msgstr "输出目录"
+
+#. English: Task
+#. chrys-meta={"fingerprint":"f22695454abd66174a734bcc12804f4c63df871af38fb3d124fcf9b2f4c8577c","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.prompt"
+msgstr "任务描述"
+
+#. English: Stop the long-horizon trial and quit?
+#. chrys-meta={"fingerprint":"d97adb752165e0ff5b4a891b67131111ac1a7128541c383c495931023685f206","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.quit_question"
+msgstr "停止长程任务并退出？"
+
+#. English: Open a recent trial…
+#. chrys-meta={"fingerprint":"d7f6f08a4c2642bdcca1dd01d3cbfeae92e0b659502cb642bba6025f007107f3","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.recent"
+msgstr "打开最近的试跑…"
+
+#. English: Fill in the project, output directory and local model.
+#. chrys-meta={"fingerprint":"13d1dae8ec8d89a16d7a81f3f606516017b5c1d3b751609fd6fb4e85a9daa9fe","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.required"
+msgstr "请填写项目目录、输出目录和本地模型。"
+
+#. English: New trial
+#. chrys-meta={"fingerprint":"e941f135a7f8bcf2604295d804ab202a0c80071160ae8156843dc7329f027b5d","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.reset"
+msgstr "新试跑"
+
+#. English: Saved result · {status} · {reason}
+#. chrys-meta={"fingerprint":"f1c79f2161e6b2c721304871953383af8dc7bfbd093a051285c477ff68b1dbef","multiline":false,"placeholders":["reason","status"]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.result"
+msgstr "已保存的结果 · {status} · {reason}"
+
+#. English: Resume
+#. chrys-meta={"fingerprint":"f0d2c4252b8ffaf6165b9f369a20bdfc4d5118370ccf7f48d940ff469e56ef74","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.resume"
+msgstr "恢复"
+
+#. English: Both agents can run shell commands and write files without
+#. approval. Delivery can change the project directly. Use an isolated,
+#. disposable copy.
+#. chrys-meta={"fingerprint":"9665131bd88f7d18dff05fc722ad3e5bac2354dcccb61b337cae0dbab409b10d","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.risk"
+msgstr "两个智能体都能跳过审批执行 Shell 命令和写入文件。交付可能直接改动项目。请使用隔离且可丢弃的副本。"
+
+#. English: Running · {elapsed}
+#. chrys-meta={"fingerprint":"03ef88df2fed3dc926e5048347401b28fb1bf436c2a2c64865d97636b4ba7799","multiline":false,"placeholders":["elapsed"]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.running"
+msgstr "运行中 · {elapsed}"
+
+#. English: The external controller cannot enforce the sandbox. Use an isolated
+#. host.
+#. chrys-meta={"fingerprint":"1813b535d597961a1812941165b044ca04db8bfdc326669f7acb3f282a581046","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.sandbox"
+msgstr "外部控制器无法执行沙箱限制。请使用隔离的主机。"
+
+#. English: Could not save the task or recent trial settings. Check access to
+#. ~/.chrys.
+#. chrys-meta={"fingerprint":"523d35204654a2d34fb55924980d615e08dbc876e1b1bf002c403b227349c85e","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.save_error"
+msgstr "无法保存任务或最近的试跑设置。请检查 ~/.chrys 的访问权限。"
+
+#. English: The saved result changed. Load the output again before resuming.
+#. chrys-meta={"fingerprint":"ae300ca8ff1cbcbca5dfc6cd61eed8b0d4f1ad8cf8f02695569dd7710aaa0eb2","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.stale"
+msgstr "已保存的结果发生了变化。请重新读取结果再恢复。"
+
+#. English: Start
+#. chrys-meta={"fingerprint":"ed8f503ab528bca096f6ad457e0f67656842a3dad88623e83a0a93b4085e1da0","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.start"
+msgstr "启动"
+
+#. English: Stop
+#. chrys-meta={"fingerprint":"2daa1a836bbe1f64cc789345cc84a4d878b90c6aae2d9e5cd4717190db2d28db","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.stop"
+msgstr "停止"
+
+#. English: The controller will shut down. You can resume only from a saved
+#. selection.json. Work since the last saved revision may be lost.
+#. chrys-meta={"fingerprint":"2ff329746ae0cb4222584f93ac147dfc350231a4005beab4d6a1a10d71d5a6dd","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.stop_body"
+msgstr "控制器将关闭。只能从已保存的 selection.json 恢复，上次保存后所做的工作可能丢失。"
+
+#. English: Stop this trial?
+#. chrys-meta={"fingerprint":"9e3c3d130af144665fec5dbacac908b6fc46d2952c39928e35eb33641a53b1a2","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.stop_question"
+msgstr "停止本次试跑？"
+
+#. English: Stopped
+#. chrys-meta={"fingerprint":"e95894b92173c39383daede814c37191bad27c3bccbfc042bfd7ca81e8027a7d","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.stopped"
+msgstr "已停止"
+
+#. English: Stopping…
+#. chrys-meta={"fingerprint":"9b80aab790de112744a080b7d69a60e6759f1de0c89293f6abed29ebc097640c","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.stopping"
+msgstr "正在停止…"
+
+#. English: Trial settings, including the verification command, and typed tasks
+#. are saved under ~/.chrys. Keep secrets out of them.
+#. chrys-meta={"fingerprint":"bbf6043fb6769bf1b0dfe61c0fabfb486e3db56fce8d8cec3fd017399486778c","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.storage"
+msgstr "试跑设置（含验证命令）和输入的任务会保存在 ~/.chrys 下。请勿在其中填写密钥。"
+
+#. English: Task file
+#. chrys-meta={"fingerprint":"2d3b29417bcb3ddaa652750e5e71dec13dc28c8e96821f5cd001f051cf40226d","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.task"
+msgstr "任务文件"
+
+#. English: Use a UTF-8 file instead of typing a task above
+#. chrys-meta={"fingerprint":"0758a23a86dadea556aca7fbe0d0eb614633827e7cabb9274ef468b66a680fea","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.task_hint"
+msgstr "如果不在上方输入任务，可填写 UTF-8 任务文件路径"
+
+#. English: Task ID
+#. chrys-meta={"fingerprint":"74f5ab8187a0201a013ba03ceff89c73c2db7f3393ebd26a3256f3d55d609994","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.task_id"
+msgstr "任务 ID"
+
+#. English: Long-horizon tasks
+#. chrys-meta={"fingerprint":"b99d282dcbad455fbb1cac3ad73b522c13df6cfc506e02a4d3347452b1036af0","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.title"
+msgstr "长程任务"
+
+#. English: Trial ID
+#. chrys-meta={"fingerprint":"7b8f4b5fa2a6aa9e03f268a172a35743abad6e1569a23be7419b14877f71c5cc","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.trial_id"
+msgstr "试跑 ID"
+
+#. English: Call timeout (s)
+#. chrys-meta={"fingerprint":"9f49255f6212092473f2cbb1e88e7a6da6c558476c29ed8e74a55589b071010d","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.turn_timeout"
+msgstr "调用超时（秒）"
+
+#. English: Verification
+#. chrys-meta={"fingerprint":"de0ea2363a44de8bb926e58364ada8926d4c84b06fac9fb9601a37fc00453e51","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.verify"
+msgstr "验证命令"
+
+#. English: Work  {work}    Revision  {revision}
+#. chrys-meta={"fingerprint":"d5b3df904ad87bb4cc2a627be3a1ef78da01a45d66558008f393dd6984d39489","multiline":false,"placeholders":["revision","work"]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.work"
+msgstr "工作 ID  {work}    版本  {revision}"
+
+#. English: Project
+#. chrys-meta={"fingerprint":"bb494880de8a82165303fb5db8a2bd69147f6fff4874591b25d51ec1569bafb1","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.workdir"
+msgstr "项目目录"
+
+#. English: Workflow
+#. chrys-meta={"fingerprint":"b14ba4e50e032736de52bfc1b34b46bda93a2b954c8d5b9db15b898df6e2b3f6","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.workflow"
+msgstr "工作流"
+
+#. English: Yes
+#. chrys-meta={"fingerprint":"290ee032c03ac9dd0d799f1ce05756db55a7680231ac087b56f834b5b1d97cee","multiline":false,"placeholders":[]}
+#: src/chrys/app/tui/lh_text.py
+msgid "tui.lh.yes"
+msgstr "是"
 
 #. English: Loading...
 #. chrys-meta={"fingerprint":"535223659fa07b6efc07c779345f6a09f005ef17ae17d6d56d18efe438e415fb","multiline":false,"placeholders":[]}

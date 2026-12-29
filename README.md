@@ -2,9 +2,9 @@
 
 English | [简体中文](README.zh.md)
 
-iCode-LH adds `icode lh` to iCode. A Worker implements a task and a Reviewer checks
-the result. An optional external controller coordinates retries and saves progress
-so you can resume a trial.
+iCode-LH adds `/lh` in chat and `icode lh` in the terminal. A Worker implements
+a task and a Reviewer checks the result. An optional external controller
+coordinates retries and saves progress so you can resume a trial.
 
 ## Long-horizon quick start
 
@@ -18,9 +18,11 @@ uv run icode lh doctor
 uv run icode lh run --help
 ```
 
-Use **F4** in `uv run icode` to configure a model. Before [starting a trial](docs/en/guides/running/long-horizon.md#run-a-trial),
-prepare an isolated, disposable project copy. **Both roles can run shell commands
-and write files without approval.**
+Use an isolated, disposable project copy. **Both roles can run shell commands
+and write files without approval.** Start `uv run icode`, configure a local
+model with **F4**, then type [`/lh` in chat](docs/en/guides/running/long-horizon.md#start-and-monitor-a-trial-in-chat)
+to enter a task or choose a task file. Reopen `/lh` to monitor or resume a
+trial. For scripts, [run a trial from the CLI](docs/en/guides/running/long-horizon.md#run-a-trial).
 
 > **Work in progress.** Interfaces, file formats, and defaults still change between
 > releases.

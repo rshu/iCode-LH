@@ -1,13 +1,20 @@
-```
-   ▄   ▄▄▄▄
-   ▀██████▀          █▄
- ▀▀  ██              ██
- ██  ██     ▄███▄ ▄████ ▄█▀█▄
- ██  ██     ██ ██ ██ ██ ██▄█▀
-▄██  ▀█████▄▀███▀▄█▀███▄▀█▄▄▄
-```
+# iCode-LH
 
 简体中文 | [English](README.md)
+
+iCode-LH 为 iCode 新增了 `icode lh` 命令。Worker 负责实现任务，Reviewer 独立检查结果。长程任务使用单独安装的控制器来安排重试、保存进度，方便你恢复任务。其他 iCode 功能可以独立使用。
+
+## 快速上手长程任务
+
+在 macOS 或 Linux 上，先按[控制器配置指南](docs/zh-Hans/guides/running/long-horizon.md)准备一份获授权的私有控制器副本。在本仓库根目录检查安装情况并查看运行选项。
+
+```shell
+uv sync --locked
+uv run icode lh doctor
+uv run icode lh run --help
+```
+
+运行 `uv run icode` 后按 **F4** 配置模型。[开始试跑](docs/zh-Hans/guides/running/long-horizon.md#开始试跑)前，请在隔离环境中准备一份可丢弃的项目副本。**两个角色都能跳过审批执行 Shell 命令和写入文件。**
 
 > **开发中。** 接口、文件格式和默认设置在不同版本之间仍会变化。
 
@@ -76,21 +83,21 @@ Shell（`!`）是一个真正的终端，因此全屏程序可以原地运行，
 
 ![三层嵌套的 iCode Shell，最内层正在运行 htop](screenshots/shell.png)
 
-## 如何运行
+## 运行 iCode
 
-任选下面三种方式之一。iCode 不附带任何模型配置，因此首次启动时请按 **F4** 添加一个。
+请从本仓库源码运行 `icode lh`。下方的 PyPI 和离线安装命令安装的是上游 iCode。三种方式都使用 `icode` 命令。
 
 ### 从源码运行
 
 [uv](https://github.com/astral-sh/uv) 是唯一的前置条件，它会自动准备 Python 3.14。在代码检出目录中执行：
 
 ```bash
-uv sync                    # 把 iCode 及其开发工具装进 .venv
+uv sync --locked           # 把 iCode-LH 及其开发工具装进 .venv
 ./scripts/fetch_rg.sh      # 下载随附的 ripgrep；Windows：.\scripts\fetch_rg.ps1
 uv run icode               # 启动 iCode；包名沿用我们的代号 `chrys`
 ```
 
-### 用 uv 安装
+### 从 PyPI 安装上游 iCode
 
 通过 [uv](https://docs.astral.sh/uv/getting-started/installation/) 从 PyPI 安装时，iCode 支持 Python 3.14 和 3.15。要指定 3.15，可运行 `uv tool install --python 3.15 iCode-TUI`。离线安装包内置 Python 3.14。
 
@@ -101,7 +108,7 @@ icode
 
 Windows（x64）和 Linux（x86-64 或 ARM64，glibc 2.27 或更高版本）无需其他准备。Apple 芯片的 Mac 需要先运行 `xcode-select --install`。
 
-### 离线安装包
+### 上游 iCode 离线安装包
 
 Intel 芯片的 Mac、Arm 版 Windows 或较旧的 Linux，请使用离线安装包，它已包含 Python 和全部依赖。安装脚本会下载适合你平台的安装包，校验后完成安装；再运行一次即可升级：
 

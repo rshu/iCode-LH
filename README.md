@@ -1,13 +1,26 @@
-```
-   ▄   ▄▄▄▄
-   ▀██████▀          █▄
- ▀▀  ██              ██
- ██  ██     ▄███▄ ▄████ ▄█▀█▄
- ██  ██     ██ ██ ██ ██ ██▄█▀
-▄██  ▀█████▄▀███▀▄█▀███▄▀█▄▄▄
-```
+# iCode-LH
 
 English | [简体中文](README.zh.md)
+
+iCode-LH adds `icode lh` to iCode. A Worker implements a task and a Reviewer checks
+the result. An optional external controller coordinates retries and saves progress
+so you can resume a trial.
+
+## Long-horizon quick start
+
+On macOS or Linux, follow the [controller setup guide](docs/en/guides/running/long-horizon.md)
+to prepare an authorized copy of the private controller. From this checkout,
+check the installation and explore the run options.
+
+```shell
+uv sync --locked
+uv run icode lh doctor
+uv run icode lh run --help
+```
+
+Use **F4** in `uv run icode` to configure a model. Before [starting a trial](docs/en/guides/running/long-horizon.md#run-a-trial),
+prepare an isolated, disposable project copy. **Both roles can run shell commands
+and write files without approval.**
 
 > **Work in progress.** Interfaces, file formats, and defaults still change between
 > releases.
@@ -84,10 +97,10 @@ forwarded to them: here `htop`, inside iCode, inside iCode, inside iCode.
 
 ![Three nested iCode shells, the innermost running htop](screenshots/shell.png)
 
-## How to run
+## Run iCode
 
-Use one of the three ways below. iCode ships no model profiles, so press **F4** on
-first launch to add one.
+Use this source checkout for `icode lh`. The PyPI and offline installation commands
+below install upstream iCode. All three options use the `icode` command.
 
 ### From source
 
@@ -95,12 +108,12 @@ first launch to add one.
 for you. From a checkout:
 
 ```bash
-uv sync                    # installs iCode and its dev tools into .venv
+uv sync --locked           # installs iCode-LH and its dev tools into .venv
 ./scripts/fetch_rg.sh      # downloads the vendored ripgrep; Windows: .\scripts\fetch_rg.ps1
 uv run icode               # starts iCode; the package keeps our code name, `chrys`
 ```
 
-### Install with uv
+### Upstream iCode from PyPI
 
 [uv](https://docs.astral.sh/uv/getting-started/installation/) installs iCode from PyPI
 with Python 3.14 or 3.15. To select 3.15, use `uv tool install --python 3.15 iCode-TUI`.
@@ -114,7 +127,7 @@ icode
 Windows (x64) and Linux (x86-64 or ARM64, glibc 2.27 or later) need nothing else. On a Mac
 with Apple silicon, run `xcode-select --install` first.
 
-### Offline package
+### Upstream iCode offline package
 
 On an Intel Mac, Windows on Arm or an older Linux, use the offline package, which bundles
 Python and every dependency. The install script downloads the one for your platform, checks

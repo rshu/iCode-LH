@@ -1,0 +1,101 @@
+# Run long-horizon tasks with icode lh
+
+Use `icode lh` on macOS or Linux to give a task file to a Worker and an
+independent Reviewer. An external controller manages their turns, checks
+and retries. You only need the controller for this feature.
+
+## Prepare the controller and model
+
+Use an isolated host such as a VM. If the iCode sandbox is enabled,
+`doctor` and `run` refuse to proceed because the external controller
+cannot enforce those restrictions.
+
+Use a trusted, authorized copy of the private controller in a separate
+directory. Start with a clean checkout. The following commands pin it to
+the required commit in detached HEAD mode and install its own environment.
+Replace the example path with your controller directory.
+
+```shell
+export ICODE_LH_CONTROLLER=/path/to/controller
+(
+  cd "$ICODE_LH_CONTROLLER" || exit 1
+  git switch --detach 7998b701d5b76c47a3cd1139e5aafc3709d44777 || exit 1
+  uv sync --locked --extra chrys --python 3.12
+)
+```
+
+Keep the checkout clean and detached. The default location is
+`~/.local/share/icode-lh/controller`. You can also pass `--controller DIR`
+after `icode lh doctor` or `icode lh run` to select it for one command.
+
+Run the remaining commands from the iCode-LH source directory. If you need
+to [configure a model](../configuration/models.md), start `uv run icode`
+and press **F4**. Replace `my-model` with a saved local model ID or unique
+name. Omit `-m` from `doctor` to check the installation alone.
+
+```shell
+uv sync --locked
+uv run icode lh doctor -m my-model
+```
+
+## Run a trial
+
+> **Both roles bypass approval.** The Worker and Reviewer can run shell
+> commands and write files. Successful delivery can change files directly
+> in the target project. Use a disposable copy of a trusted Git project
+> and keep secrets out of its files and environment. A temporary home holds
+> the selected model and the two role profiles. It does not restrict access
+> to the host.
+
+Put the requirements in a UTF-8 text file. Choose a new or empty output
+directory. Keep the project, output, controller and `~/.chrys` directories
+separate. Logs and transcripts can include source code and task details,
+so keep the output private. The controller saves state under `.pact` in
+the project and uses `~/.chrys/lh-worktrees` for Git worktrees.
+
+This example gives the trial one hour and uses the project's own check.
+Replace the paths, model and check command with yours.
+
+```shell
+uv run icode lh run --task /work/task.md -C /work/project \
+  --output /work/results/trial-01 --task-id fix-tests --trial-id trial-01 \
+  -m my-model --allow-unattended --budget-seconds 3600 \
+  --control-profile bounded --verify 'make test'
+```
+
+- `-C` defaults to the current directory. Both IDs are required. Start each
+  with a letter or digit and use only letters, digits, dots, hyphens and underscores.
+- `--workflow suite` is the default. Use `--workflow benchmark` for the older
+  workflow. The default control profile is `legacy`. The `bounded` profile
+  requires `suite` and a supplied `--verify` command.
+- To limit work, add `--max-turns 5` for implementation turns, `--max-role-calls 32`
+  for role calls or `--turn-timeout 600` for seconds per call. Omitted limits
+  use the controller's defaults.
+
+## Check the result and resume
+
+The controller prints a JSON summary to standard output. To inspect the
+saved result later, run the following command. It reads `selection.json`
+without needing the controller or a model.
+
+```shell
+uv run icode lh status --output /work/results/trial-01
+```
+
+The JSON shows why the trial stopped (`stop_reason`), the check result
+(`verification`), whether the controller accepted the candidate
+(`internal_accepted`) and whether it delivered the changes (`delivered`).
+Check the target project's Git diff and review any new files.
+
+| Controller exit code | Meaning |
+| --- | --- |
+| 0 | A candidate is available. Check whether it passed verification and was delivered. |
+| 1 | No selection or a command error |
+| 3 | Internal failure |
+| 4 | No candidate available |
+
+To resume, keep the project, task file and output directory intact. Repeat
+the original command with the same settings and add both
+`--work-id WORK_ID --expected-revision REVISION`. Copy the values from
+`work_id` and `revision` in the latest `icode lh status` output. A stale revision
+is rejected. Resuming keeps the trial's accumulated budget usage.

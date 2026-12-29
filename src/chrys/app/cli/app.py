@@ -131,6 +131,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands:\n"
             "  run         Run an agent headlessly until the final response\n"
+            "  lh          Check or run the iCode-LH long-horizon controller over ACP\n"
             "  agent       List available agent profiles\n"
             "  model       List available model profiles\n"
             "  approval    List, revoke or clear remembered approvals\n"
@@ -197,7 +198,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-_SANDBOXED_COMMANDS: Final = frozenset({"run", "acp", "workflow", "workflows", _TUI_SUBPROCESS_COMMAND})
+_SANDBOXED_COMMANDS: Final = frozenset({"run", "acp", "lh", "workflow", "workflows", _TUI_SUBPROCESS_COMMAND})
 _UNSANDBOXED_COMMANDS: Final = frozenset(
     {"agent", "agents", "model", "models", "approval", "approvals", "hook", "hooks", "install", "uninstall"}
     | {"serve", "trajectory", "trajectories", "sandbox", "workspace", "workspaces"}
@@ -350,6 +351,10 @@ def main() -> int:
         from chrys.app.cli.run import main as run_main
 
         return run_main(argv[1:])
+    if argv and argv[0] == "lh":
+        from chrys.app.cli.long_horizon import main as lh_main
+
+        return lh_main(argv[1:])
     if argv and argv[0] == "agent":
         from chrys.app.cli.profiles import agents_main
 

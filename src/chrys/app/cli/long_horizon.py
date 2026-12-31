@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import math
 import re
+import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from chrys import __version__
@@ -19,6 +22,7 @@ from chrys.app.cli.lh_runtime import CONTROLLER_REVISION, Controller
 from chrys.foundation import guard
 from chrys.foundation.branding import APP_COMMAND
 from chrys.foundation.platform import get_platform
+from chrys.foundation.platform.files import secure_open_owner_verified_binary
 from chrys.orchestration.startup import bootstrap_runtime
 
 _UNATTENDED = (
@@ -135,6 +139,8 @@ def _run_arguments(args: argparse.Namespace, model_id: str, controller: Controll
             args.trial_id,
         ):
             raise ValueError("The output directory belongs to a different trial.")
+        if type(previous["revision"]) is not int or previous["revision"] != args.expected_revision:
+            raise ValueError("The saved revision changed. Reload the trial before resuming.")
     output.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Keep values as individual arguments, including commands starting with a
     # dash. Only the controller interprets --verify in the candidate workspace.
@@ -176,6 +182,55 @@ def _run_arguments(args: argparse.Namespace, model_id: str, controller: Controll
     return result
 
 
+def _review_checkpoint(args: argparse.Namespace) -> tuple[str, int] | None:
+    """Only retry a failed goal-contract launch, never a running or completed turn."""
+    try:
+        path = args.output.expanduser().resolve() / "selection.json"
+        with secure_open_owner_verified_binary(path) as stream:
+            limit = 4 * 1024 * 1024
+            raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            return None
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict) or data.get("schema") != "chrys-acp-pact/benchmark-result/v1":
+            return None
+        failure = data.get("internal_failure")
+        if not (
+            data.get("status") == "active"
+            and data.get("stop_reason") == "runtime_error"
+            and data.get("delivered") is False
+            and data.get("internal_accepted") is False
+            and isinstance(failure, dict)
+            and failure.get("type") == "SideCallFailure"
+            and failure.get("reason") == "runtime_error"
+            and failure.get("detail") == "goal-contract ended with spawn_failed"
+        ):
+            return None
+        work_id, revision = data.get("work_id"), data.get("revision")
+        if not isinstance(work_id, str) or type(revision) is not int or not 0 <= revision <= sys.maxsize:
+            return None
+        if args.work_id is not None and (work_id != args.work_id or revision <= args.expected_revision):
+            return None
+        if (data.get("task_id"), data.get("trial_id")) != (args.task_id, args.trial_id):
+            return None
+        if data.get("source_workspace") != str(args.workdir.expanduser().resolve(strict=True)):
+            return None
+        if data.get("original_task_sha256") != hashlib.sha256(args.task.expanduser().read_bytes()).hexdigest():
+            return None
+        budget = data.get("budget")
+        if not isinstance(budget, dict):
+            return None
+        deadline, calls = budget.get("deadline"), budget.get("role_calls")
+        if type(deadline) not in (int, float) or not math.isfinite(deadline) or time.time() >= deadline:
+            return None
+        if type(calls) is not int or calls < 1 or (args.max_role_calls is not None and calls >= args.max_role_calls):
+            return None
+        return _identifier(work_id), revision
+    except OSError, ValueError, RecursionError, OverflowError, argparse.ArgumentTypeError:
+        # A damaged or missing receipt cannot authorize a second invocation.
+        return None
+
+
 def _execute(args: argparse.Namespace) -> int:
     if args.action == "status":
         sys.stdout.write(json.dumps(_selection(args.output), indent=2) + "\n")
@@ -202,11 +257,26 @@ def _execute(args: argparse.Namespace) -> int:
     arguments = _run_arguments(args, model.id, controller)
     sys.stderr.write(f"iCode-LH: {_UNATTENDED}\n")
     # A project-local TMPDIR must never put a model key into the task snapshot.
-    with tempfile.TemporaryDirectory(prefix="lh-", dir=platform.config_dir) as directory:
-        home = Path(directory) / "roles"
-        home.mkdir(mode=0o700)
-        prepare_home(home, model)
-        return asyncio.run(controller.run(home, arguments))
+    retryable = args.workflow == "suite"
+    while True:
+        with tempfile.TemporaryDirectory(prefix="lh-", dir=platform.config_dir) as directory:
+            home = Path(directory) / "roles"
+            home.mkdir(mode=0o700)
+            prepare_home(home, model)
+            if not retryable:
+                return asyncio.run(controller.run(home, arguments))
+            # Publish one JSON result even if the reviewer connection needs a fresh process.
+            with tempfile.TemporaryFile(mode="w+", encoding="utf-8", dir=directory) as output:
+                code = asyncio.run(controller.run(home, arguments, stdout_fd=output.fileno()))
+                checkpoint = _review_checkpoint(args) if code == 3 else None
+                if checkpoint is None:
+                    output.seek(0)
+                    shutil.copyfileobj(output, sys.stdout)
+                    return code
+        retryable = False
+        args.work_id, args.expected_revision = checkpoint
+        arguments = _run_arguments(args, model.id, controller)
+        sys.stderr.write("iCode-LH: Reviewer launch failed. Resuming the saved trial once with fresh ACP processes.\n")
 
 
 def main(argv: list[str] | None = None) -> int:

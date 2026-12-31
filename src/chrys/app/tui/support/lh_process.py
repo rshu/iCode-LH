@@ -12,18 +12,20 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from chrys.app.cli.lh_runtime import CONTROLLER_STOP_GRACE_SECONDS, STOP_TIMEOUT_CODE, STOP_TIMEOUT_MESSAGE
 from chrys.foundation import guard
 from chrys.foundation.branding import APP_COMMAND
 from chrys.foundation.platform import get_platform
 from chrys.foundation.platform.process import managed_subprocess
 from chrys.foundation.util.once_close import finish_close
 
-# The CLI gives the controller 30 seconds to close its ACP sessions.
-_STOP_GRACE_SECONDS = 35.0
+# Allow the CLI to reap its controller group and remove the temporary model home.
+_STOP_GRACE_SECONDS = CONTROLLER_STOP_GRACE_SECONDS + 15.0
 _CLI_ERRORS = (
     "Choose a configured local iCode model by ID or unique name.",
     "Use a new or empty --output directory for a fresh run.",
     "The output directory belongs to a different trial.",
+    "The saved revision changed. Reload the trial before resuming.",
     "--output must be a real directory.",
     "--output must be separate from the workspace, controller and iCode configuration.",
     "The workspace must be separate from the controller and iCode configuration.",
@@ -75,8 +77,12 @@ async def _retire(
             # unwinds the temporary home containing the model credentials.
             with contextlib.suppress(ProcessLookupError):
                 process.send_signal(signal.SIGINT)
-            # On timeout managed_subprocess kills and reaps the owned process group.
-            await asyncio.wait({exited}, timeout=_STOP_GRACE_SECONDS)
+            # Process.wait() can still be waiting for stderr EOF after the CLI
+            # has exited. A descendant retaining the pipe must not delay Stop.
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(_STOP_GRACE_SECONDS):
+                    while process.returncode is None and not exited.done():
+                        await asyncio.wait({exited}, timeout=1)
         if process.returncode is not None:
             await asyncio.wait({diagnostic}, timeout=1)
     finally:
@@ -125,6 +131,9 @@ async def run_trial(arguments: list[str], stop: asyncio.Event) -> TrialExit:
                 stopped = process.returncode is None
             finally:
                 await finish_close(asyncio.create_task(_retire(process, exited, requested, diagnostic)))
+            if stopped and process.returncode in (None, STOP_TIMEOUT_CODE):
+                # Returning here lets managed_subprocess reap a stuck CLI.
+                return TrialExit(STOP_TIMEOUT_CODE, STOP_TIMEOUT_MESSAGE)
     except OSError, ValueError, RuntimeError, subprocess.SubprocessError:
         return TrialExit(1, f"Could not start the trial. Check that {APP_COMMAND} lh doctor runs in this installation.")
 

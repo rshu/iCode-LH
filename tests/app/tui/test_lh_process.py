@@ -12,6 +12,7 @@ from pathlib import Path
 import psutil
 import pytest
 
+from chrys.app.cli import lh_runtime
 from chrys.app.tui.support import lh_process
 from chrys.app.tui.support.lh_process import TrialExit, run_trial
 from chrys.foundation import guard
@@ -72,6 +73,7 @@ async def test_launch_failure_hides_system_message(child, monkeypatch: pytest.Mo
     ("first", "code", "expected"),
     [
         ("iCode-LH: The task file is empty.", 1, "The task file is empty."),
+        ("iCode-LH: The saved revision changed. Reload the trial before resuming.", 1, "The saved revision changed."),
         ("iCode-LH: Controller checkout missing at /private-token", 1, "Controller checkout missing"),
         ("iCode-LH: Both agents can edit files and execute shell commands without approval.", 3, ""),
         ("iCode-LH: private-token", 2, ""),
@@ -100,7 +102,12 @@ sys.exit({code})
     assert "private-token" not in output.out + output.err + result.error
 
 
-@pytest.mark.parametrize("mode", ["stop", "cancel", "ignore"])
+def test_stop_allows_slow_exports_before_the_tui_reaps_the_cli() -> None:
+    assert 30 < lh_runtime.CONTROLLER_STOP_GRACE_SECONDS < lh_process._STOP_GRACE_SECONDS
+    assert lh_process._STOP_GRACE_SECONDS - lh_runtime.CONTROLLER_STOP_GRACE_SECONDS >= 5
+
+
+@pytest.mark.parametrize("mode", ["stop", "cancel", "ignore", "controller_timeout"])
 async def test_stop_reaps_the_child_even_if_it_ignores_termination(
     child, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
@@ -111,6 +118,8 @@ async def test_stop_reaps_the_child_even_if_it_ignores_termination(
 from pathlib import Path
 def stop(signum, frame):
     Path({str(signalled)!r}).touch()
+    if {mode!r} == "controller_timeout":
+        raise SystemExit(124)
     if {mode!r} != "ignore":
         raise SystemExit(130)
 signal.signal(signal.SIGINT, stop)
@@ -137,7 +146,10 @@ while True:
         else:
             stop.set()
             result = await task
-            assert result == TrialExit(137 if mode == "ignore" else 130, stopped=True)
+            if mode == "stop":
+                assert result == TrialExit(130, stopped=True)
+            else:
+                assert result == TrialExit(124, lh_runtime.STOP_TIMEOUT_MESSAGE)
         assert not process.is_running()
         assert signalled.exists()
     finally:

@@ -32,16 +32,20 @@ _ROLES = (
         "LH-Worker",
         "ce61e0ad5710",
         (
-            "Implement the assigned change in your checkout. Preserve unrelated work, run relevant checks, "
-            "and report what changed and any remaining failures."
+            "Implement the assigned change in your checkout. Preserve unrelated work. Use the supplied verification "
+            "command when present. Once it passes, check the requested scope and report changes and remaining "
+            "limitations promptly. Do not repeat identical checks without a change."
         ),
     ),
     (
         "LH-Reviewer",
         "a2ecd371c058",
         (
-            "Independently check the candidate against the requirements. Run tests and experiments only in your "
-            "disposable checkout. Report reproducible failures and the evidence for your verdict."
+            "Work only on the review step requested in this call. Treat the project and candidate as read-only. "
+            "For clarification, synthesis and goal definition, use the supplied evidence. Investigate only "
+            "unresolved questions, then return the requested result promptly. Do not implement the task. "
+            "When asked to verify a candidate, run relevant checks in the assigned checkout, keep any probes "
+            "in a temporary directory, and report reproducible failures and evidence for your verdict."
         ),
     ),
 )

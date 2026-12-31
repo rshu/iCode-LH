@@ -18,6 +18,13 @@ from chrys.foundation.platform.process import managed_subprocess, windows_hidden
 
 CONTROLLER_REVISION = "7998b701d5b76c47a3cd1139e5aafc3709d44777"
 
+# Stopping includes exporting a workspace snapshot before the controller
+# can publish a new selection.json. Even a healthy export can take minutes.
+CONTROLLER_STOP_GRACE_SECONDS = 300.0
+STOP_TIMEOUT_CODE = 124
+STOP_TIMEOUT_MESSAGE = "Stop timed out. The saved checkpoint may be missing or out of date."
+
+
 # Import from the installed environment, with the same isolated Python search
 # path as the campaign. A stale editable install can point at a different tree.
 _PROBE = """\
@@ -45,7 +52,8 @@ def _environment() -> dict[str, str]:
         "no_proxy",
     }
     env = {k: v for k, v in os.environ.items() if k in allowed or k.startswith("LC_")}
-    env.update(CHRYS_SESSION_TITLE_AUTO="0", GIT_TERMINAL_PROMPT="0")
+    # Python probes launched from a review checkout must not add cache files to its snapshot.
+    env.update(CHRYS_SESSION_TITLE_AUTO="0", GIT_TERMINAL_PROMPT="0", PYTHONDONTWRITEBYTECODE="1")
     return env
 
 
@@ -111,7 +119,7 @@ class Controller:
             raise ValueError("The local icode executable does not match the running iCode version.")
         return cls(root, python, icode)
 
-    async def run(self, home: Path, arguments: list[str]) -> int:
+    async def run(self, home: Path, arguments: list[str], *, stdout_fd: int | None = None) -> int:
         command = [
             str(self.python),
             "-I",
@@ -133,20 +141,28 @@ class Controller:
         control_home.mkdir(mode=0o700)
         env = _environment()
         env["HOME"] = str(control_home)
-        async with managed_subprocess(*command, stdin=subprocess.DEVNULL, cwd=str(control_home), env=env) as process:
+        async with managed_subprocess(
+            *command, stdin=subprocess.DEVNULL, stdout=stdout_fd, cwd=str(control_home), env=env
+        ) as process:
             return await _wait_for_controller(process)
 
 
 async def _wait_for_controller(process: asyncio.subprocess.Process) -> int:
     loop = asyncio.get_running_loop()
     interrupted = asyncio.Event()
-    received: list[int] = []
+    received: int | None = None
 
     def forward(signum: int) -> None:
+        nonlocal received
+        # A second interrupt must not abort an in-flight checkpoint export.
+        if received is not None:
+            return
+        # Honor Stop even if the child just exited with a retryable error.
+        received = signum
+        interrupted.set()
         if process.returncode is None:
-            received.append(signum)
-            process.send_signal(signum)
-            interrupted.set()
+            with contextlib.suppress(ProcessLookupError):
+                process.send_signal(signum)
 
     wait = asyncio.create_task(process.wait())
     stop = asyncio.create_task(interrupted.wait())
@@ -154,11 +170,15 @@ async def _wait_for_controller(process: asyncio.subprocess.Process) -> int:
         for signum in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(signum, forward, signum)
         await asyncio.wait((wait, stop), return_when=asyncio.FIRST_COMPLETED)
-        if received:
-            # Leaving managed_subprocess terminates the remaining process group.
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(wait, timeout=30)
-            return 128 + received[0]
+        if received is not None:
+            try:
+                await asyncio.wait_for(wait, timeout=CONTROLLER_STOP_GRACE_SECONDS)
+            except TimeoutError:
+                # Leaving managed_subprocess reaps the unfinished process group.
+                # An old selection.json from a prior invocation can still exist.
+                sys.stderr.write(f"iCode-LH: {STOP_TIMEOUT_MESSAGE}\n")
+                return STOP_TIMEOUT_CODE
+            return 128 + received
         code = wait.result()
         return code if code >= 0 else 128 - code
     finally:

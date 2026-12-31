@@ -69,13 +69,26 @@ uv run icode lh doctor -m my-model
    **Hide** returns to chat while the trial runs. Use `/lh` to reopen it.
    Avoid editing the project until the trial ends.
 
-**Stop** or quitting iCode shuts down the controller. Work since the last
-saved revision may be lost. To resume, open a recent trial from the dropdown.
+**Stop** or quitting iCode asks the controller to save a checkpoint and shut
+down. Allow up to five minutes for large projects, plus up to 15 seconds for
+the TUI to finish cleanup. Leave the terminal open while it says **Stopping**.
+If the stop times out (exit 124), the receipt may be missing or stale. Check
+the saved revision with `icode lh status --output DIR` before continuing.
+Work since the last saved revision may be lost.
+
+To resume, open a recent trial from the dropdown.
 For a CLI trial, enter its **Output** directory, choose **Load output** and
 supply the original task file, project, model and settings. Review the
 verification and delivery results before selecting **Resume** and confirming
 unattended execution again. The panel reads the work ID and revision from
 a valid `selection.json`. Without it, you can start fresh with **New trial**.
+
+If the controller cannot start the Reviewer to define the goal contract,
+iCode-LH can resume the same suite trial automatically once per invocation.
+It starts fresh ACP processes only for a matching, active checkpoint with
+time and role calls remaining. The controller keeps the original deadline,
+call count and verification requirements. If recovery fails, check the
+saved result before deciding whether to resume manually.
 
 iCode saves typed tasks under `~/.chrys/lh-tasks/` and the 12 most recent
 trial settings, including verification commands, in `~/.chrys/lh-trials.json`.

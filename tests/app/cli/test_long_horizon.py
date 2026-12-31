@@ -4,9 +4,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import create_autospec
 
@@ -166,6 +169,120 @@ def test_output_and_configuration_are_not_task_sources(launch, tmp_path, capsys)
     assert "empty" in capsys.readouterr().err
     assert long_horizon.main([*launch, "--work-id", "wrong", "--expected-revision", "7"]) == 1
     assert "different trial" in capsys.readouterr().err
+    assert long_horizon.main([*launch, "--work-id", "work-7", "--expected-revision", "6"]) == 1
+    assert "revision changed" in capsys.readouterr().err
+
+
+@pytest.fixture
+def failed_review(launch, tmp_path):
+    return {
+        "schema": "chrys-acp-pact/benchmark-result/v1",
+        "task_id": "demo-task",
+        "trial_id": "trial-1",
+        "work_id": "work-7",
+        "revision": 8,
+        "source_workspace": str((tmp_path / "project with spaces").resolve()),
+        "original_task_sha256": hashlib.sha256((tmp_path / "task.md").read_bytes()).hexdigest(),
+        "budget": {"deadline": time.time() + 600, "role_calls": 5},
+        "status": "active",
+        "stop_reason": "runtime_error",
+        "internal_accepted": False,
+        "delivered": False,
+        "internal_failure": {
+            "type": "SideCallFailure",
+            "reason": "runtime_error",
+            "detail": "goal-contract ended with spawn_failed",
+        },
+    }
+
+
+@pytest.mark.parametrize("resume,repeat", [(False, False), (True, False), (True, True)])
+def test_failed_review_restarts_once_with_fresh_home_and_one_result(
+    launch, tmp_path, monkeypatch, capfd, failed_review, resume, repeat
+) -> None:
+    output = tmp_path / "evidence"
+    if resume:
+        _record(output)
+        launch.extend(["--work-id", "work-7", "--expected-revision", "7"])
+    launch.extend(["--verify", "make test", "--budget-seconds", "600", "--max-role-calls", "20", "--max-turns", "3"])
+    attempts = []
+
+    async def run(self, home, arguments, *, stdout_fd=None):
+        assert len(attempts) < 2
+        assert (home / ".chrys/models/demo.yaml").is_file()
+        if attempts:
+            previous_home, _ = attempts[0]
+            assert home != previous_home and not previous_home.exists()
+        attempts.append((home, arguments))
+        failed = len(attempts) == 1 or repeat
+        receipt = dict(failed_review, revision=7 + len(attempts))
+        if not failed:
+            receipt.update(status="completed", stop_reason="accepted", delivered=True, internal_accepted=True)
+            receipt.pop("internal_failure")
+        (output / "selection.json").write_text(json.dumps(receipt), encoding="utf-8")
+        result = json.dumps({"revision": receipt["revision"], "delivered": receipt["delivered"]})
+        os.write(1 if stdout_fd is None else stdout_fd, result.encode())
+        return 3 if failed else 0
+
+    monkeypatch.setattr(lh_runtime.Controller, "run", run)
+    assert long_horizon.main(launch) == (3 if repeat else 0)
+    captured = capfd.readouterr()
+    assert json.loads(captured.out) == {"revision": 9, "delivered": not repeat}
+    assert captured.err.count("Resuming the saved trial") == 1
+    (_, first), (last_home, second) = attempts
+    assert not last_home.exists()
+    assert ("--expected-revision=7" in first) is resume
+    assert {"--verify=make test", "--budget-seconds=600.0", "--max-role-calls=20", "--max-turns=3"} <= set(first)
+    original = [arg for arg in first if not arg.startswith(("--work-id=", "--expected-revision="))]
+    assert second == [*original, "--work-id=work-7", "--expected-revision=8"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"task_id": "wrong"},
+        {"trial_id": "wrong"},
+        {"work_id": "other"},
+        {"source_workspace": "/elsewhere"},
+        {"original_task_sha256": "changed"},
+        {"revision": 7},
+        {"revision": True},
+        {"delivered": True},
+        {"internal_accepted": True},
+        {"stop_reason": "invocation_stopped"},
+        {"budget": {"role_calls": 5, "deadline": 0}},
+        {"budget": {"role_calls": 20, "deadline": 9_999_999_999}},
+        {"internal_failure": None},
+        None,
+    ],
+)
+def test_invalid_checkpoint_cannot_authorize_review_retry(launch, tmp_path, failed_review, change) -> None:
+    launch.extend(["--work-id", "work-7", "--expected-revision", "7", "--max-role-calls", "20"])
+    output = tmp_path / "evidence"
+    output.mkdir()
+    raw = json.dumps(failed_review | change) if change is not None else "{"
+    (output / "selection.json").write_text(raw, encoding="utf-8")
+    assert long_horizon._review_checkpoint(long_horizon.build_parser().parse_args(launch)) is None
+
+
+@pytest.mark.parametrize(
+    "workflow,code,other_failure", [("benchmark", 3, False), ("suite", 130, False), ("suite", 3, True)]
+)
+def test_unrelated_exits_are_forwarded_without_retry(
+    launch, tmp_path, monkeypatch, capfd, failed_review, workflow, code, other_failure
+) -> None:
+    if other_failure:
+        failed_review["internal_failure"]["detail"] = "worker ended with spawn_failed"
+
+    async def run(self, home, arguments, *, stdout_fd=None):
+        assert "--work-id=work-7" not in arguments
+        (tmp_path / "evidence/selection.json").write_text(json.dumps(failed_review), encoding="utf-8")
+        os.write(1 if stdout_fd is None else stdout_fd, b"{}")
+        return code
+
+    monkeypatch.setattr(lh_runtime.Controller, "run", run)
+    assert long_horizon.main([*launch, "--workflow", workflow]) == code
+    assert json.loads(capfd.readouterr().out) == {}
 
 
 @pytest.mark.parametrize(
@@ -204,6 +321,7 @@ assert (home / ".chrys/agents/LH-Worker.yaml").is_file()
 assert (home / ".chrys/agents/LH-Reviewer.yaml").is_file()
 assert (home / ".chrys/models/demo.yaml").is_file()
 assert os.environ["HOME"] == os.getcwd() != str(home)
+assert os.environ["PYTHONDONTWRITEBYTECODE"] == "1"
 assert "UNRELATED_TOKEN" not in os.environ
 assert sys.stdin.read() == ""
 print(json.dumps(args))
@@ -213,10 +331,10 @@ raise SystemExit(4)
     )
     spawn = lh_runtime.managed_subprocess
 
-    def recorder(*argv: str, stdin: int, cwd: str, env: dict[str, str]):
+    def recorder(*argv: str, stdin: int, stdout: int | None, cwd: str, env: dict[str, str]):
         assert stdin == subprocess.DEVNULL
         assert argv[:4] == (sys.executable, "-I", "-m", "long_horizon")
-        return spawn(sys.executable, "-I", str(script), *argv[4:], stdin=stdin, cwd=cwd, env=env)
+        return spawn(sys.executable, "-I", str(script), *argv[4:], stdin=stdin, stdout=stdout, cwd=cwd, env=env)
 
     monkeypatch.setattr(lh_runtime, "managed_subprocess", recorder)
     monkeypatch.setenv("TMPDIR", str(tmp_path / "project with spaces"))

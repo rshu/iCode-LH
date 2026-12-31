@@ -6,23 +6,25 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import errno
 import hashlib
 import json
 import math
-import re
 import shutil
 import sys
 import tempfile
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 from chrys import __version__
 from chrys.app.cli.lh_profiles import prepare_home, select_model
 from chrys.app.cli.lh_runtime import CONTROLLER_REVISION, Controller
+from chrys.app.lh_progress import read_progress
+from chrys.app.lh_receipt import is_trial_token, read_selection, selection_summary
 from chrys.foundation import guard
 from chrys.foundation.branding import APP_COMMAND
 from chrys.foundation.platform import get_platform
-from chrys.foundation.platform.files import secure_open_owner_verified_binary
 from chrys.orchestration.startup import bootstrap_runtime
 
 _UNATTENDED = (
@@ -32,8 +34,8 @@ _UNATTENDED = (
 
 
 def _identifier(value: str) -> str:
-    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", value):
-        raise argparse.ArgumentTypeError("start with a letter or digit and use only letters, digits, _, . and -")
+    if not is_trial_token(value):
+        raise argparse.ArgumentTypeError("use 1 to 255 letters, digits, _, . or - and start with a letter or digit")
     return value
 
 
@@ -58,7 +60,12 @@ def build_parser() -> argparse.ArgumentParser:
     actions = parser.add_subparsers(dest="action", required=True)
     doctor = actions.add_parser("doctor", help="Check the controller and optional model offline", allow_abbrev=False)
     status = actions.add_parser("status", help="Read verification and delivery from a saved trial", allow_abbrev=False)
-    status.add_argument("--output", type=Path, required=True, help="Directory containing selection.json")
+    status.add_argument("--output", type=Path, required=True, help="Trial output directory")
+    status.add_argument(
+        "--progress",
+        action="store_true",
+        help="Add role call counts and the latest role. Before selection.json exists, print only progress.",
+    )
     run = actions.add_parser("run", help="Start or resume a task", description=_UNATTENDED, allow_abbrev=False)
     for action in (doctor, run):
         action.add_argument(
@@ -91,17 +98,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _selection(output: Path) -> dict[str, object]:
-    path = output.expanduser() / "selection.json"
-    if not path.is_file() or path.is_symlink():
-        raise ValueError("Expected a regular selection.json file under --output.")
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("schema") != "chrys-acp-pact/benchmark-result/v1":
-        raise ValueError("Unrecognized iCode-LH selection.json.")
-    fields = ("task_id", "trial_id", "work_id", "revision", "status", "stop_reason", "internal_accepted", "delivered")
-    summary = {key: data.get(key) for key in fields}
-    verification = data.get("public_verification")
-    summary["verification"] = verification.get("status") if isinstance(verification, dict) else None
+def _status(output: Path, *, progress: bool) -> dict[str, object]:
+    directory = output.expanduser()
+    try:
+        summary = selection_summary(directory)
+    except OSError as exc:
+        # Path.exists() also suppresses permission errors. Only a missing receipt
+        # inside an existing output directory is normal during the first run.
+        if exc.errno != errno.ENOENT:
+            raise
+        if not directory.is_dir():
+            raise ValueError("Expected an existing trial directory under --output.") from None
+        if not progress:
+            raise ValueError("No selection.json yet. Use --progress to check the running trial.") from None
+        summary = {}
+    if progress:
+        summary["progress"] = asdict(read_progress(directory))
     return summary
 
 
@@ -132,7 +144,7 @@ def _run_arguments(args: argparse.Namespace, model_id: str, controller: Controll
     if output.exists() and any(output.iterdir()):
         if args.work_id is None:
             raise ValueError("Use a new or empty --output directory for a fresh run.")
-        previous = _selection(output)
+        previous = selection_summary(output)
         if (previous["work_id"], previous["task_id"], previous["trial_id"]) != (
             args.work_id,
             args.task_id,
@@ -185,15 +197,7 @@ def _run_arguments(args: argparse.Namespace, model_id: str, controller: Controll
 def _review_checkpoint(args: argparse.Namespace) -> tuple[str, int] | None:
     """Only retry a failed goal-contract launch, never a running or completed turn."""
     try:
-        path = args.output.expanduser().resolve() / "selection.json"
-        with secure_open_owner_verified_binary(path) as stream:
-            limit = 4 * 1024 * 1024
-            raw = stream.read(limit + 1)
-        if len(raw) > limit:
-            return None
-        data = json.loads(raw.decode("utf-8"))
-        if not isinstance(data, dict) or data.get("schema") != "chrys-acp-pact/benchmark-result/v1":
-            return None
+        data = read_selection(args.output.expanduser())
         failure = data.get("internal_failure")
         if not (
             data.get("status") == "active"
@@ -206,9 +210,7 @@ def _review_checkpoint(args: argparse.Namespace) -> tuple[str, int] | None:
             and failure.get("detail") == "goal-contract ended with spawn_failed"
         ):
             return None
-        work_id, revision = data.get("work_id"), data.get("revision")
-        if not isinstance(work_id, str) or type(revision) is not int or not 0 <= revision <= sys.maxsize:
-            return None
+        work_id, revision = data["work_id"], data["revision"]
         if args.work_id is not None and (work_id != args.work_id or revision <= args.expected_revision):
             return None
         if (data.get("task_id"), data.get("trial_id")) != (args.task_id, args.trial_id):
@@ -233,7 +235,7 @@ def _review_checkpoint(args: argparse.Namespace) -> tuple[str, int] | None:
 
 def _execute(args: argparse.Namespace) -> int:
     if args.action == "status":
-        sys.stdout.write(json.dumps(_selection(args.output), indent=2) + "\n")
+        sys.stdout.write(json.dumps(_status(args.output, progress=args.progress), indent=2) + "\n")
         return 0
     platform = get_platform()
     if not (platform.is_macos or platform.is_linux):

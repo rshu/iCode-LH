@@ -113,8 +113,9 @@ uv run icode lh run --task /work/task.md -C /work/project \
   --control-profile bounded --verify 'make test'
 ```
 
-- `-C` defaults to the current directory. Both IDs are required. Start each
-  with a letter or digit and use only letters, digits, dots, hyphens and underscores.
+- `-C` defaults to the current directory. Both IDs are required. Use up to
+  255 ASCII letters, digits, dots, hyphens and underscores per ID. Start
+  with a letter or digit.
 - `--workflow suite` is the default. Use `--workflow benchmark` for the older
   workflow. The default control profile is `legacy`. The `bounded` profile
   requires `suite` and a supplied `--verify` command.
@@ -159,3 +160,63 @@ the original command with the same settings and add both
 `--work-id WORK_ID --expected-revision REVISION`. Copy the values from
 `work_id` and `revision` in the latest `icode lh status` output. A stale revision
 is rejected. Resuming keeps the trial's accumulated budget usage.
+
+### Monitor a running trial
+
+Run this command in another terminal for an offline snapshot. It reads the
+output directory without starting a model or controller.
+
+```shell
+uv run icode lh status --output /work/results/trial-01 --progress
+```
+
+Before the first `selection.json` exists, the command returns exit code 0
+and prints only `progress`. An empty output directory gives zero counts
+and an empty `latest_role`. Without `--progress`, status requires a receipt.
+
+```json
+{
+  "progress": {
+    "worker_calls": 2,
+    "reviewer_calls": 1,
+    "latest_role": "reviewer"
+  }
+}
+```
+
+Once a receipt exists, the command adds `progress` to the usual status fields.
+During Resume, the saved revision and results can stay unchanged while the
+session counts increase. Check `delivered` before relying on the changes.
+
+```json
+{
+  "task_id": "fix-tests",
+  "trial_id": "trial-01",
+  "work_id": "work-7",
+  "revision": 7,
+  "status": "active",
+  "stop_reason": "max_turns",
+  "verification": "passed",
+  "internal_accepted": true,
+  "delivered": false,
+  "progress": {
+    "worker_calls": 2,
+    "reviewer_calls": 1,
+    "latest_role": "reviewer"
+  }
+}
+```
+
+Like the TUI, the CLI counts session directories with valid 12-character
+IDs under `chrys-sessions/<role>/sessions`. It scans up to 4,096 entries per
+role without following links or reading transcripts. `latest_role` uses the
+newest directory modification time. It is `""` for a tie or no sessions.
+Counts include interrupted calls and do not measure completion. Windows
+reports zero counts and an empty role.
+
+Use the physical output path, with no symbolic links. Both status modes
+fail with a nonzero exit code and empty standard output if the directory
+is missing or inaccessible, or the receipt is unsafe or malformed. A receipt
+must be a regular file owned by the current user, at most 4 MiB, with a
+recognized schema and valid field types. On macOS and Linux it must also
+deny group and other users write access.

@@ -60,7 +60,7 @@ uv run icode lh run --task /work/task.md -C /work/project \
   --control-profile bounded --verify 'make test'
 ```
 
-- `-C` 默认使用当前目录。任务 ID 和试跑 ID 都必填，须以字母或数字开头，只能使用字母、数字、点、连字符和下划线。
+- `-C` 默认使用当前目录。任务 ID 和试跑 ID 都必填，每个最多 255 个 ASCII 字符。须以字母或数字开头，只能使用字母、数字、点、连字符和下划线。
 - 默认工作流为 `--workflow suite`，可用 `--workflow benchmark` 选择旧版工作流。默认控制策略为 `legacy`。选择 `--control-profile bounded` 时须使用 `suite` 并通过 `--verify` 提供检查命令。
 - 可用 `--max-turns 5` 限制实现轮数，用 `--max-role-calls 32` 限制角色调用次数，用 `--turn-timeout 600` 将单次调用的超时设为 600 秒。未指定的限制沿用控制器默认值。
 - 在 `suite` 工作流中，通过面板或 `--max-role-calls` 设置角色调用上限后，控制器会跳过验收后的可选复查，避免复查耗尽最后的调用次数。控制器仍会审核候选结果、运行指定的验证命令并负责交付。将角色调用上限留空即可沿用控制器的默认复查策略。
@@ -85,3 +85,48 @@ uv run icode lh status --output /work/results/trial-01
 | 4 | 没有可用的候选结果 |
 
 如需恢复，请保留项目、任务文件和输出目录。使用原来的参数再次运行命令，同时加上 `--work-id WORK_ID --expected-revision REVISION`。从最新的 `icode lh status` 输出中读取 `work_id` 和 `revision`，分别填入这两个参数。控制器会拒绝过期的修订号，恢复后继续累计已用预算。
+
+### 查看运行中的试跑进度
+
+在另一个终端运行以下命令即可离线查看当前进度。命令只读取输出目录，不会启动模型或控制器。
+
+```shell
+uv run icode lh status --output /work/results/trial-01 --progress
+```
+
+第一次生成 `selection.json` 前，命令以退出码 0 结束，只输出 `progress`。如果输出目录为空，两个计数均为零，`latest_role` 为空字符串。不带 `--progress` 时，必须已有结果文件。
+
+```json
+{
+  "progress": {
+    "worker_calls": 2,
+    "reviewer_calls": 1,
+    "latest_role": "reviewer"
+  }
+}
+```
+
+生成结果文件后，命令会在原有字段之外输出 `progress`。恢复试跑时，会话数可能持续增加，而修订号和结果仍来自上一次保存的记录。请查看 `delivered` 确认是否已交付。
+
+```json
+{
+  "task_id": "fix-tests",
+  "trial_id": "trial-01",
+  "work_id": "work-7",
+  "revision": 7,
+  "status": "active",
+  "stop_reason": "max_turns",
+  "verification": "passed",
+  "internal_accepted": true,
+  "delivered": false,
+  "progress": {
+    "worker_calls": 2,
+    "reviewer_calls": 1,
+    "latest_role": "reviewer"
+  }
+}
+```
+
+命令行和终端面板都统计 `chrys-sessions/<role>/sessions` 下具有有效 12 位 ID 的会话目录。每个角色最多扫描 4,096 个目录项，不跟随符号链接，也不读取对话记录。`latest_role` 依据目录最后修改时间判断。两个角色的最新时间相同或均无会话时，其值为 `""`。计数包含已中断的调用，不能用来推算完成比例。Windows 上两个计数均为零，最近角色为空字符串。
+
+请使用不含符号链接的实际输出路径。目录缺失或无法访问、结果文件不安全或格式错误时，无论是否带 `--progress`，命令都会以非零退出码结束，标准输出为空。结果文件必须是当前用户拥有的普通文件，大小不超过 4 MiB，且符合支持的格式和字段类型。macOS 和 Linux 上还要求同组用户和其他用户均无写入权限。

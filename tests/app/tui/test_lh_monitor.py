@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -134,9 +135,24 @@ def test_partial_or_invalid_receipt_is_not_a_missing_trial(tmp_path: Path, paylo
     assert inspect_trial(tmp_path) == TrialSnapshot(malformed=True)
 
 
-def test_oversize_receipt_is_rejected_before_parsing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setattr(lh_monitor, "_MAX_RECEIPT_BYTES", 256)
-    _record(tmp_path, unrelated="a" * 300)
+def test_oversize_receipt_is_rejected(tmp_path: Path) -> None:
+    _record(tmp_path, unrelated="a" * (4 * 1024 * 1024))
+    assert inspect_trial(tmp_path) == TrialSnapshot(malformed=True)
+
+
+@_POSIX
+@pytest.mark.parametrize("mode", [0o620, 0o666])
+def test_untrusted_receipts_keep_progress_but_never_supply_resume_data(tmp_path: Path, mode: int) -> None:
+    _record(tmp_path)
+    (tmp_path / "selection.json").chmod(mode)
+    (tmp_path / "chrys-sessions" / "worker" / "sessions" / "123456abcdef").mkdir(parents=True)
+    assert inspect_trial(tmp_path) == TrialSnapshot(1, 0, "worker", malformed=True)
+
+
+def test_fifo_receipt_is_invalid_even_without_a_writer(tmp_path: Path) -> None:
+    if sys.platform == "win32":
+        pytest.skip("Requires POSIX FIFOs")
+    os.mkfifo(tmp_path / "selection.json", 0o600)
     assert inspect_trial(tmp_path) == TrialSnapshot(malformed=True)
 
 

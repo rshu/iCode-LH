@@ -65,6 +65,8 @@ uv run icode lh run --task /work/task.md -C /work/sample \
 uv run icode lh status --output /work/results/slug-01
 ```
 
+试跑期间，可在另一个终端给 `status` 命令加上 `--progress`。即使尚未保存第一次结果，也能查看 Worker 和 Reviewer 的会话数。
+
 `run` 返回退出码 `0` 只表示已有候选结果。查看 `status` 输出中的 `verification`、`internal_accepted` 和 `delivered`，分别确认验证、接受和交付情况。
 
 要在对话中接着处理这次试跑，请打开 `/lh`，将“输出目录”设为 `/work/results/slug-01`，选择 **读取结果**（Load output），再补齐原始任务文件、项目、模型和设置。更多选项见[长程任务指南](docs/zh-Hans/guides/running/long-horizon.md)。

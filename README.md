@@ -93,7 +93,11 @@ uv run icode lh run \
 uv run icode lh status --output /work/results/slug-01
 ```
 
-Exit code `0` means the controller found a candidate. Check `verification`,
+While the run is active, add `--progress` to the status command in another
+terminal. It reports Worker and Reviewer session counts even before the
+first saved result.
+
+Exit code `0` from `lh run` means the controller found a candidate. Check `verification`,
 `internal_accepted`, and `delivered` in the saved result. The
 [CLI guide](docs/en/guides/running/long-horizon.md#check-the-result-and-resume)
 explains how to resume with the saved work ID and revision.

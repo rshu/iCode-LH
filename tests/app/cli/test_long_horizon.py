@@ -20,9 +20,12 @@ from chrys.app.cli import app, lh_runtime, long_horizon
 from chrys.foundation.config.settings import Settings
 from chrys.foundation.config.settings_store import LoadedSettings
 from chrys.foundation.platform import get_platform
+from chrys.foundation.platform.files import atomic_write_owner_only_text
 from chrys.orchestration.startup import RuntimeBootstrap
 from chrys.service.profiles.models.schema import ModelProfile
 from chrys.service.profiles.models.serializer import save_profile
+from tests.support.secure_files import plant_owner_only_bytes
+from tests.support.symlinks import symlink_or_skip
 
 
 @pytest.fixture
@@ -64,7 +67,7 @@ def launch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[str]:
     ]
 
 
-def _record(output: Path) -> None:
+def _record(output: Path, **fields: object) -> None:
     output.mkdir(exist_ok=True)
     selection = {
         "schema": "chrys-acp-pact/benchmark-result/v1",
@@ -76,8 +79,9 @@ def _record(output: Path) -> None:
         "delivered": False,
         "stop_reason": "max_turns",
         "public_verification": {"status": "failed", "private": "sensitive"},
+        **fields,
     }
-    (output / "selection.json").write_text(json.dumps(selection), encoding="utf-8")
+    plant_owner_only_bytes(output / "selection.json", json.dumps(selection).encode())
 
 
 def test_status_is_offline_and_separates_verification_from_delivery(monkeypatch, tmp_path, capsys) -> None:
@@ -86,12 +90,98 @@ def test_status_is_offline_and_separates_verification_from_delivery(monkeypatch,
     assert app.main() == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["revision"] == 7
+    assert summary["status"] is None
     assert summary["verification"] == "failed"
     assert summary["delivered"] is False
     assert "sensitive" not in str(summary)
     (tmp_path / "selection.json").write_text("{}", encoding="utf-8")
     assert app.main() == 1
     assert "Unrecognized" in capsys.readouterr().err
+
+
+def _assert_status_rejected(output: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    for flags in ([], ["--progress"]):
+        assert long_horizon.main(["status", "--output", str(output), *flags]) != 0
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "sensitive" not in captured.err
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "task_id",
+        "trial_id",
+        "work_id",
+        "revision",
+        "status",
+        "stop_reason",
+        "internal_accepted",
+        "delivered",
+        "verification",
+    ],
+)
+def test_status_rejects_nested_data_even_in_display_fields(tmp_path: Path, capsys, field: str) -> None:
+    nested = {"private": "sensitive"}
+    change = {"public_verification": {"status": nested}} if field == "verification" else {field: nested}
+    _record(tmp_path, **change)
+    _assert_status_rejected(tmp_path, capsys)
+
+
+def test_status_handles_excessively_deep_json(tmp_path: Path, capsys) -> None:
+    plant_owner_only_bytes(tmp_path / "selection.json", b"[" * 2000 + b"]" * 2000)
+    _assert_status_rejected(tmp_path, capsys)
+
+
+@pytest.mark.parametrize("constant", [float("nan"), float("inf"), -float("inf")])
+def test_status_rejects_non_json_constants_in_ignored_fields(tmp_path: Path, capsys, constant: float) -> None:
+    _record(tmp_path, unrelated=constant)
+    _assert_status_rejected(tmp_path, capsys)
+
+
+def test_status_enforces_four_mib_receipt_limit(tmp_path: Path, capsys) -> None:
+    _record(tmp_path)
+    path = tmp_path / "selection.json"
+    payload = path.read_bytes().ljust(4 * 1024 * 1024)
+    path.write_bytes(payload)
+    assert long_horizon.main(["status", "--output", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["revision"] == 7
+    path.write_bytes(payload + b" ")
+    _assert_status_rejected(tmp_path, capsys)
+
+
+def test_status_rejects_symlinked_output(tmp_path: Path, capsys) -> None:
+    _record(tmp_path / "real")
+    alias = tmp_path / "alias"
+    symlink_or_skip(alias, tmp_path / "real", target_is_directory=True)
+    _assert_status_rejected(alias, capsys)
+
+
+@pytest.mark.skipif(get_platform().is_windows, reason="Requires POSIX permissions")
+@pytest.mark.parametrize("mode", [0o620, 0o602, 0o666])
+def test_status_rejects_receipts_writable_by_others(tmp_path: Path, capsys, mode: int) -> None:
+    _record(tmp_path)
+    (tmp_path / "selection.json").chmod(mode)
+    _assert_status_rejected(tmp_path, capsys)
+
+
+def test_status_rejects_fifo_receipts(tmp_path: Path, capsys) -> None:
+    if sys.platform == "win32":
+        pytest.skip("Requires POSIX FIFOs")
+    os.mkfifo(tmp_path / "selection.json", 0o600)
+    _assert_status_rejected(tmp_path, capsys)
+
+
+def test_unsearchable_output_does_not_count_as_missing_receipt(tmp_path: Path, capsys) -> None:
+    if sys.platform == "win32" or os.geteuid() == 0:
+        pytest.skip("Requires POSIX permissions for a non-root user")
+    output = tmp_path / "trial"
+    _record(output)
+    output.chmod(0)
+    try:
+        _assert_status_rejected(output, capsys)
+    finally:
+        output.chmod(0o700)
 
 
 def test_doctor_reports_missing_install_and_never_downloads(monkeypatch, tmp_path, capsys) -> None:
@@ -147,6 +237,7 @@ def test_bad_recovery_or_verification_arguments_never_launch(launch, tmp_path, e
         ("--max-role-calls", "-1"),
         ("--task-id", "../escape"),
         ("--trial-id", "a/b"),
+        ("--task-id", "a" * 256),
     ],
 )
 def test_unsafe_values_rejected_during_parsing(launch, option, value) -> None:
@@ -215,11 +306,11 @@ def test_failed_review_restarts_once_with_fresh_home_and_one_result(
             assert home != previous_home and not previous_home.exists()
         attempts.append((home, arguments))
         failed = len(attempts) == 1 or repeat
-        receipt = dict(failed_review, revision=7 + len(attempts))
+        receipt: dict[str, object] = dict(failed_review, revision=7 + len(attempts))
         if not failed:
             receipt.update(status="completed", stop_reason="accepted", delivered=True, internal_accepted=True)
             receipt.pop("internal_failure")
-        (output / "selection.json").write_text(json.dumps(receipt), encoding="utf-8")
+        atomic_write_owner_only_text(output / "selection.json", json.dumps(receipt))
         result = json.dumps({"revision": receipt["revision"], "delivered": receipt["delivered"]})
         os.write(1 if stdout_fd is None else stdout_fd, result.encode())
         return 3 if failed else 0
@@ -261,7 +352,7 @@ def test_invalid_checkpoint_cannot_authorize_review_retry(launch, tmp_path, fail
     output = tmp_path / "evidence"
     output.mkdir()
     raw = json.dumps(failed_review | change) if change is not None else "{"
-    (output / "selection.json").write_text(raw, encoding="utf-8")
+    plant_owner_only_bytes(output / "selection.json", raw.encode())
     assert long_horizon._review_checkpoint(long_horizon.build_parser().parse_args(launch)) is None
 
 
@@ -276,7 +367,7 @@ def test_unrelated_exits_are_forwarded_without_retry(
 
     async def run(self, home, arguments, *, stdout_fd=None):
         assert "--work-id=work-7" not in arguments
-        (tmp_path / "evidence/selection.json").write_text(json.dumps(failed_review), encoding="utf-8")
+        plant_owner_only_bytes(tmp_path / "evidence/selection.json", json.dumps(failed_review).encode())
         os.write(1 if stdout_fd is None else stdout_fd, b"{}")
         return code
 
